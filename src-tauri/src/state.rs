@@ -1,0 +1,199 @@
+//! Each console or table tab has its own session, and each connection has one
+//! more for the database explorer, kept in a separate map so a tab id can never
+//! reach it. Sessions connect on first use and reconnect once they break.
+
+use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Mutex};
+
+use soapdb_core::meta::{self, ColumnInfo, TableRef};
+use soapdb_core::session::CANNOT_OPEN_DATABASE;
+use soapdb_core::{CancellationToken, Error, Profile, ProfileStore, Result, Session, SessionInfo};
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard};
+
+use crate::secrets::Keychain;
+
+pub struct Slot {
+    profile_id: String,
+    /// Database to (re)connect to: where the session last was.
+    database: Mutex<Option<String>>,
+    conn: AsyncMutex<Option<Session>>,
+    /// Replaced at the start of every run; `cancel` trips the current one.
+    cancel: Mutex<CancellationToken>,
+    /// A table tab's column details, so paging and edits don't re-read the catalog.
+    columns: Mutex<Option<(TableRef, Vec<ColumnInfo>)>>,
+}
+
+impl Slot {
+    fn new(profile_id: &str, database: Option<String>) -> Arc<Self> {
+        Arc::new(Slot {
+            profile_id: profile_id.to_string(),
+            database: Mutex::new(database),
+            conn: AsyncMutex::new(None),
+            cancel: Mutex::new(CancellationToken::new()),
+            columns: Mutex::new(None),
+        })
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.lock().unwrap().cancel();
+    }
+
+    async fn shutdown(&self) {
+        self.cancel();
+        if let Some(s) = self.conn.lock().await.take() {
+            s.close().await;
+        }
+    }
+}
+
+#[derive(Default)]
+struct Slots {
+    tabs: HashMap<String, Arc<Slot>>,
+    /// The explorer's session per connection id.
+    explorers: HashMap<String, Arc<Slot>>,
+}
+
+impl Slots {
+    fn of_profile(&self, profile_id: &str) -> Vec<Arc<Slot>> {
+        self.tabs.values().chain(self.explorers.values()).filter(|s| s.profile_id == profile_id).cloned().collect()
+    }
+}
+
+pub struct AppState {
+    pub store: ProfileStore,
+    pub keychain: Arc<Keychain>,
+    /// Passwords typed in this run, for connections that don't save theirs.
+    passwords: Mutex<HashMap<String, String>>,
+    slots: Mutex<Slots>,
+}
+
+impl AppState {
+    pub fn new(store: ProfileStore) -> Self {
+        Self { store, keychain: Arc::default(), passwords: Mutex::default(), slots: Mutex::default() }
+    }
+
+    pub fn remember_password(&self, profile_id: &str, password: String) {
+        self.passwords.lock().unwrap().insert(profile_id.to_string(), password);
+    }
+
+    pub fn forget_password(&self, profile_id: &str) {
+        self.passwords.lock().unwrap().remove(profile_id);
+    }
+
+    pub async fn password(&self, profile: &Profile) -> Result<String> {
+        if let Some(p) = self.passwords.lock().unwrap().get(&profile.id) {
+            return Ok(p.clone());
+        }
+        if profile.save_password {
+            let id = profile.id.clone();
+            if let Some(p) = self.keychain.blocking(move |k| k.get(&id)).await? {
+                self.remember_password(&profile.id, p.clone());
+                return Ok(p);
+            }
+        }
+        Err(Error::PasswordRequired)
+    }
+
+    pub fn open(&self, session_id: &str, profile_id: &str, database: Option<String>) {
+        self.slots.lock().unwrap().tabs.entry(session_id.to_string()).or_insert_with(|| Slot::new(profile_id, database));
+    }
+
+    pub fn slot(&self, session_id: &str) -> Result<Arc<Slot>> {
+        self.slots.lock().unwrap().tabs.get(session_id).cloned().ok_or_else(|| Error::Invalid(format!("no session {session_id}")))
+    }
+
+    pub fn explorer(&self, profile_id: &str) -> Arc<Slot> {
+        self.slots.lock().unwrap().explorers.entry(profile_id.to_string()).or_insert_with(|| Slot::new(profile_id, None)).clone()
+    }
+
+    pub async fn close(&self, session_id: &str) {
+        let slot = self.slots.lock().unwrap().tabs.remove(session_id);
+        if let Some(slot) = slot {
+            slot.shutdown().await;
+        }
+    }
+
+    /// Drops every live connection of a profile; tabs reconnect when next used.
+    pub async fn disconnect(&self, profile_id: &str) {
+        let slots = self.slots.lock().unwrap().of_profile(profile_id);
+        for slot in slots {
+            slot.shutdown().await;
+        }
+    }
+
+    pub async fn forget_profile(&self, profile_id: &str) {
+        self.disconnect(profile_id).await;
+        let mut slots = self.slots.lock().unwrap();
+        slots.tabs.retain(|_, s| s.profile_id != profile_id);
+        slots.explorers.remove(profile_id);
+        drop(slots);
+        self.forget_password(profile_id);
+    }
+
+    /// Locks the slot's session, connecting (again) first if it has none or it broke.
+    pub async fn lock<'a>(&self, slot: &'a Slot) -> Result<Locked<'a>> {
+        let mut guard = slot.conn.lock().await;
+        if let Some(old) = guard.take_if(|s| s.is_broken()) {
+            old.close().await;
+        }
+        if guard.is_none() {
+            let profile = self.store.get(&slot.profile_id)?;
+            let password = self.password(&profile).await?;
+            let database = slot.database.lock().unwrap().clone();
+            let session = match Session::connect(&profile, &password, database.as_deref()).await {
+                // The database may have been dropped or renamed; fall back to the default one.
+                Err(e) if e.server_code() == Some(CANNOT_OPEN_DATABASE) && database.is_some() => {
+                    Session::connect(&profile, &password, None).await?
+                }
+                r => r?,
+            };
+            *guard = Some(session);
+        }
+        Ok(Locked { guard, slot })
+    }
+}
+
+pub struct Locked<'a> {
+    guard: MutexGuard<'a, Option<Session>>,
+    slot: &'a Slot,
+}
+
+impl Locked<'_> {
+    pub fn new_cancel(&self) -> CancellationToken {
+        let token = CancellationToken::new();
+        *self.slot.cancel.lock().unwrap() = token.clone();
+        token
+    }
+
+    /// The table's columns, read from the server the first time or when `refresh` is set.
+    pub async fn columns(&mut self, table: &TableRef, refresh: bool) -> Result<Vec<ColumnInfo>> {
+        if !refresh
+            && let Some((t, cols)) = &*self.slot.columns.lock().unwrap()
+            && t == table
+        {
+            return Ok(cols.clone());
+        }
+        let cols = meta::columns(self, table).await?;
+        *self.slot.columns.lock().unwrap() = Some((table.clone(), cols.clone()));
+        Ok(cols)
+    }
+
+    /// Remembers the session's database so a reconnect lands there too.
+    pub fn remember(&self, info: &SessionInfo) {
+        *self.slot.database.lock().unwrap() = Some(info.database.clone());
+    }
+}
+
+impl Deref for Locked<'_> {
+    type Target = Session;
+    fn deref(&self) -> &Session {
+        self.guard.as_ref().expect("connected")
+    }
+}
+
+impl DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut Session {
+        self.guard.as_mut().expect("connected")
+    }
+}

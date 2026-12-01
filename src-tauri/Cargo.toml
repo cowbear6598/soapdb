@@ -1,0 +1,16 @@
+[package]
+name = "soapdb"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+keyring = "4.2.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+soapdb-core = { version = "0.1.0", path = "../crates/soapdb-core" }
+tauri = { version = "~2.12", features = [] }
+tauri-plugin-dialog = "2.8"
+tokio = { version = "1.54.1", features = ["sync"] }
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }

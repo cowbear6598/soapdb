@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: core APIs and native confirm dialogs.",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-message", "dialog:allow-ask", "dialog:allow-confirm"]
+}
