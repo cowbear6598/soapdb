@@ -50,7 +50,7 @@
   import { api, qualified, quote, type Profile } from './api'
   import ContextMenu from './ContextMenu.svelte'
   import Icon from './Icon.svelte'
-  import { closeProfileTabs, forgetCompletions, openConsole, openTable } from './tabs.svelte'
+  import { closeProfileTabs, forgetCompletions, openCompare, openConsole, openTable } from './tabs.svelte'
   import { attempt, notify, profileById, ui, withPassword } from './ui.svelte'
 
   let { onedit }: { onedit: (p: Profile | null) => void } = $props()
@@ -110,7 +110,7 @@
   async function loaders(node: TNode): Promise<TNode[] | undefined> {
     const pid = node.profileId
     if (node.kind === 'profile') {
-      const dbs = await withPassword(pid, () => api.connect(pid))
+      const dbs = await withPassword(() => api.connect(pid))
       return dbs?.map((d) => ({
         key: `${node.key}/d:${d.name}`,
         kind: 'database' as const,
@@ -123,7 +123,7 @@
     }
     if (node.kind === 'database') {
       const db = node.database!
-      const r = await withPassword(pid, () => api.objects(pid, db))
+      const r = await withPassword(() => api.objects(pid, db))
       if (!r) return
       const schemas = r.schemas.filter((s) => s === 'dbo' || r.objects.some((o) => o.schema === s))
       return schemas.map((schema) => {
@@ -151,7 +151,7 @@
     }
     if (node.kind === 'table' || node.kind === 'view') {
       const t = node.object!
-      const cols = await withPassword(pid, () => api.columns(pid, t))
+      const cols = await withPassword(() => api.columns(pid, t))
       if (!cols) return
       const out: TNode[] = cols.map((c) => ({
         key: `${node.key}/c:${c.name}`,
@@ -251,7 +251,7 @@
 
   async function showDefinition(n: TNode) {
     const o = n.object!
-    const def = await attempt(() => withPassword(n.profileId, () => api.definition(n.profileId, o)))
+    const def = await attempt(() => withPassword(() => api.definition(n.profileId, o)))
     if (def === undefined) return
     if (def === null) return notify('No definition available (the module may be encrypted).', true)
     // CREATE OR ALTER makes the definition runnable as-is after editing.
@@ -412,6 +412,7 @@
       <button class="danger" onclick={() => remove(p)}>Delete</button>
     {:else if n.kind === 'database'}
       <button onclick={() => openConsole(n.profileId, n.database!)}>New console</button>
+      <button onclick={() => openCompare({ profile_id: n.profileId, database: n.database! })}>Compare schema…</button>
       <button onclick={() => copy(quote(n.database!))}>Copy name</button>
       <button onclick={() => refresh(n)}>Refresh</button>
     {:else}

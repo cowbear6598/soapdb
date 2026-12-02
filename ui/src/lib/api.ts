@@ -123,8 +123,59 @@ export type Change =
   | { kind: 'update'; original: Record<string, Cell>; values: Record<string, Cell> }
   | { kind: 'delete'; original: Record<string, Cell> }
 
-/** The error text the backend sends when it needs the connection's password. */
-export const PASSWORD_REQUIRED = 'PASSWORD_REQUIRED'
+export interface Endpoint {
+  profile_id: string
+  database: string
+}
+
+export type DiffKind = 'schema' | 'table' | 'view' | 'function' | 'procedure' | 'trigger'
+
+/** What applying the difference does to the target: create, alter or drop. */
+export type DiffChange = 'add' | 'modify' | 'remove'
+
+export interface Difference {
+  id: string
+  kind: DiffKind
+  schema: string
+  /** Empty for a schema. */
+  name: string
+  change: DiffChange
+  /** DDL on each side; empty where the object doesn't exist. */
+  source: string
+  target: string
+}
+
+export interface Compared {
+  differences: Difference[]
+  identical: number
+}
+
+export interface SyncWarning {
+  /** danger: data is lost. */
+  level: 'danger' | 'warning'
+  object: string
+  text: string
+}
+
+export interface SyncScript {
+  batches: string[]
+  warnings: SyncWarning[]
+}
+
+export interface SyncFailure {
+  /** Index into the batches; null when it was the BEGIN or the COMMIT. */
+  batch: number | null
+  message: string
+  rolled_back: boolean
+}
+
+const PASSWORD_REQUIRED = 'PASSWORD_REQUIRED:'
+
+/** The id of the connection whose password the backend needs, when that is what `error` says. */
+export function passwordNeededFor(error: unknown): string | null {
+  const text = String(error)
+  return text.startsWith(PASSWORD_REQUIRED) ? text.slice(PASSWORD_REQUIRED.length) : null
+}
 
 export const api = {
   listProfiles: () => invoke<Profile[]>('list_profiles'),
@@ -159,6 +210,10 @@ export const api = {
     invoke<string[]>('preview_changes', { sessionId, table, changes }),
   applyChanges: (sessionId: string, table: TableRef, changes: Change[]) =>
     invoke<number>('apply_changes', { sessionId, table, changes }),
+  compare: (id: string, source: Endpoint, target: Endpoint) => invoke<Compared>('compare', { id, source, target }),
+  compareScript: (id: string, selected: string[]) => invoke<SyncScript>('compare_script', { id, selected }),
+  /** Runs the batches on the compared target in one transaction; null means committed. */
+  compareApply: (id: string, batches: string[]) => invoke<SyncFailure | null>('compare_apply', { id, batches }),
 }
 
 export const quote = (name: string) => `[${name.replace(/]/g, ']]')}]`

@@ -1,11 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { EditorView, basicSetup } from 'codemirror'
   import { Compartment, EditorState, Prec, StateEffect, StateField, type Range } from '@codemirror/state'
-  import { Decoration, keymap, type DecorationSet } from '@codemirror/view'
+  import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view'
   import { MSSQL, sql } from '@codemirror/lang-sql'
-  import { oneDark } from '@codemirror/theme-one-dark'
   import type { CompletionSchema } from './api'
+  import { sqlLook } from './cm'
 
   interface Props {
     value?: string
@@ -53,11 +52,8 @@
 
   const theme = EditorView.theme(
     {
-      '&': { height: '100%', backgroundColor: 'var(--bg)', fontSize: '13px' },
-      '.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '1.6' },
-      '.cm-gutters': { backgroundColor: 'var(--bg)', border: 'none', color: 'var(--faint)' },
+      '&': { height: '100%', fontSize: '13px' },
       '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'rgba(255,255,255,0.03)' },
-      '&.cm-focused': { outline: 'none' },
       '.cm-ran': { backgroundColor: 'color-mix(in srgb, var(--accent) 22%, transparent)', transition: 'background-color 0.6s' },
       '.cm-error-line': { backgroundColor: 'color-mix(in srgb, var(--red) 16%, transparent)' },
     },
@@ -76,8 +72,7 @@
               { key: 'Shift-Mod-Enter', run: () => (onrun?.(true), true) },
             ]),
           ),
-          basicSetup,
-          oneDark,
+          sqlLook,
           theme,
           marks,
           language.of(langExt(schema)),

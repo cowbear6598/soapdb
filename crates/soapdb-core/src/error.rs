@@ -15,9 +15,9 @@ pub enum Error {
     #[error("cancelled")]
     Cancelled,
 
-    /// The UI matches this exact text to ask for the password.
-    #[error("PASSWORD_REQUIRED")]
-    PasswordRequired,
+    /// Holds the connection's id. The UI matches this text to ask for that password.
+    #[error("PASSWORD_REQUIRED:{0}")]
+    PasswordRequired(String),
 
     #[error("{0}")]
     Invalid(String),

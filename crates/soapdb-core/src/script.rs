@@ -144,6 +144,12 @@ fn word<'a>(text: &'a str, t: &Token) -> Option<&'a str> {
     (t.tok == Tok::Word).then(|| &text[t.span.clone()])
 }
 
+/// The words a statement starts with and where they are, comments skipped.
+pub(crate) fn leading_words(text: &str) -> impl Iterator<Item = (&str, Range<usize>)> {
+    let toks = tokenize(text).into_iter().filter(|t| !matches!(t.tok, Tok::Comment | Tok::BlankLine));
+    toks.map_while(move |t| word(text, &t).map(|w| (w, t.span)))
+}
+
 fn is(w: Option<&str>, kw: &str) -> bool {
     w.is_some_and(|w| w.eq_ignore_ascii_case(kw))
 }

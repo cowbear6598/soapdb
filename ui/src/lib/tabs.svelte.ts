@@ -1,6 +1,6 @@
 // Tabs are kept in localStorage so they come back after a restart;
 // each console's text is stored under `console:<id>`.
-import { api, type CompletionSchema, type TableRef } from './api'
+import { api, type CompletionSchema, type Endpoint, type TableRef } from './api'
 import { uid } from './ui.svelte'
 
 export interface ConsoleTab {
@@ -19,26 +19,45 @@ export interface TableTab {
   title: string
 }
 
-export type Tab = ConsoleTab | TableTab
+/** A side's `database` is empty until one is chosen. */
+export interface CompareTab {
+  id: string
+  kind: 'compare'
+  source: Endpoint
+  target: Endpoint
+}
+
+export type Tab = ConsoleTab | TableTab | CompareTab
 
 export const tabs = $state({ list: [] as Tab[], active: null as string | null })
 
-export function persist() {
-  localStorage.setItem('tabs', JSON.stringify(tabs.list))
-  localStorage.setItem('activeTab', tabs.active ?? '')
-}
+/** The connections a tab uses; the first one gives it its colour. */
+export const profilesOf = (t: Tab) => (t.kind === 'compare' ? [t.source.profile_id, t.target.profile_id] : [t.profileId])
+
+export const titleOf = (t: Tab) => (t.kind === 'compare' ? `${t.source.database || '?'} → ${t.target.database || '?'}` : t.title)
 
 export function restore() {
   let list: Tab[] = []
   try {
     list = JSON.parse(localStorage.getItem('tabs') ?? '[]')
+    list = list.filter((t) => t.kind !== 'compare' || t.target)
   } catch {
     // A corrupt entry just means starting with no tabs.
   }
   tabs.list = list
-  for (const t of list) api.openSession(t.id, t.profileId, t.kind === 'console' ? t.database : t.table.database).catch(() => {})
+  for (const t of list) {
+    // A compare tab's session is opened by each compare, on the target of the moment.
+    if (t.kind !== 'compare') api.openSession(t.id, t.profileId, t.kind === 'console' ? t.database : t.table.database).catch(() => {})
+  }
   const active = localStorage.getItem('activeTab')
   tabs.active = list.some((t) => t.id === active) ? active : (list[0]?.id ?? null)
+  // From here on, whatever changes in a tab is saved.
+  $effect.root(() => {
+    $effect(() => {
+      localStorage.setItem('tabs', JSON.stringify(tabs.list))
+      localStorage.setItem('activeTab', tabs.active ?? '')
+    })
+  })
 }
 
 export const consoleText = (id: string) => localStorage.getItem(`console:${id}`) ?? ''
@@ -54,7 +73,6 @@ export const takePending = (id: string) => {
 
 export function activate(id: string) {
   tabs.active = id
-  persist()
 }
 
 export async function openConsole(profileId: string, database: string | null, text?: string) {
@@ -79,6 +97,13 @@ export async function openTable(profileId: string, table: TableRef) {
   activate(tab.id)
 }
 
+/** Opens a compare with `target` as the database to update; the source is chosen in the tab. */
+export function openCompare(target: Endpoint) {
+  const tab: CompareTab = { id: uid(), kind: 'compare', source: { profile_id: target.profile_id, database: '' }, target }
+  tabs.list.push(tab)
+  activate(tab.id)
+}
+
 export function closeTab(id: string) {
   const i = tabs.list.findIndex((t) => t.id === id)
   if (i === -1) return
@@ -86,14 +111,12 @@ export function closeTab(id: string) {
   localStorage.removeItem(`console:${id}`)
   api.closeSession(id).catch(() => {})
   if (tabs.active === id) tabs.active = tabs.list[Math.min(i, tabs.list.length - 1)]?.id ?? null
-  persist()
 }
 
 export function closeProfileTabs(profileId: string) {
-  for (const t of tabs.list.filter((t) => t.profileId === profileId)) closeTab(t.id)
+  for (const t of tabs.list.filter((t) => profilesOf(t).includes(profileId))) closeTab(t.id)
 }
 
-// Completion schemas, fetched once per connection and database.
 const completions = new Map<string, Promise<CompletionSchema>>()
 
 export function completionFor(profileId: string, database: string): Promise<CompletionSchema> {

@@ -32,6 +32,9 @@
     plug: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
     unplug: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4M3 3l18 18',
     copy: 'M8 8h11v11H8zM5 16V5h11',
+    compare: 'M4 4.5h6v15H4zM14 4.5h6v15h-6zM6.5 9h1M6.5 12.5h1M16.5 9h1M16.5 15h1',
+    swap: 'M4 8.5h15M15.5 5l3.5 3.5-3.5 3.5M20 15.5H5M8.5 12L5 15.5 8.5 19',
+    warning: 'M12 4.5l8.5 15h-17zM12 10v4.5M12 17h.01',
   } as const
   export type IconName = keyof typeof PATHS
 </script>

@@ -1,3 +1,4 @@
+pub mod compare;
 pub mod connstr;
 pub mod console;
 pub mod edit;

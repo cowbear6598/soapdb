@@ -3,14 +3,15 @@
   import { SvelteSet } from 'svelte/reactivity'
   import { api, type Profile } from './lib/api'
   import ConnectionDialog, { newProfile } from './lib/ConnectionDialog.svelte'
+  import Compare from './lib/Compare.svelte'
   import Console from './lib/Console.svelte'
   import Explorer from './lib/Explorer.svelte'
   import Icon from './lib/Icon.svelte'
   import Prompt from './lib/Prompt.svelte'
   import Resizer from './lib/Resizer.svelte'
   import TableView from './lib/TableView.svelte'
-  import { activate, closeTab, restore, tabs } from './lib/tabs.svelte'
-  import { notify, profileById, ui } from './lib/ui.svelte'
+  import { activate, closeTab, profilesOf, restore, tabs, titleOf, type Tab } from './lib/tabs.svelte'
+  import { endpointLabel, notify, profileById, ui } from './lib/ui.svelte'
 
   let explorer = $state<Explorer>()
   let editing = $state<Profile | null>(null)
@@ -29,7 +30,7 @@
     }
     restore()
     // Tabs whose connection was deleted elsewhere can't work.
-    for (const t of tabs.list.filter((t) => !profileById(t.profileId))) closeTab(t.id)
+    for (const t of tabs.list.filter((t) => !profilesOf(t).every(profileById))) closeTab(t.id)
     ready = true
   })
 
@@ -38,6 +39,13 @@
     if (i === -1) ui.profiles = [...ui.profiles, p]
     else ui.profiles[i] = p
     editing = null
+  }
+
+  function hint(t: Tab) {
+    if (t.kind === 'compare') return `${endpointLabel(t.source)} → ${endpointLabel(t.target)}`
+    const name = profileById(t.profileId)?.name ?? ''
+    if (t.kind === 'console') return `${name} · ${t.database ?? ''}`
+    return `${name} · ${t.table.database}.${t.table.schema}.${t.table.name}`
   }
 
   const resize = (x: number) => (sidebarWidth = Math.max(200, Math.min(600, Math.round(x))))
@@ -79,7 +87,7 @@
     {#if tabs.list.length}
       <div class="tabbar">
         {#each tabs.list as t (t.id)}
-          {@const p = profileById(t.profileId)}
+          {@const p = profileById(profilesOf(t)[0])}
           <div
             class="tab"
             class:active={tabs.active === t.id}
@@ -87,13 +95,13 @@
             role="tab"
             tabindex="0"
             aria-selected={tabs.active === t.id}
-            title={t.kind === 'console' ? `${p?.name ?? ''} · ${t.database ?? ''}` : `${p?.name ?? ''} · ${t.table.database}.${t.table.schema}.${t.table.name}`}
+            title={hint(t)}
             onclick={() => activate(t.id)}
             onauxclick={(e) => middleClose(e, t.id)}
             onkeydown={(e) => e.key === 'Enter' && activate(t.id)}
           >
-            <Icon name={t.kind === 'console' ? 'console' : 'table'} size={14} />
-            <span class="tname">{t.title}</span>
+            <Icon name={t.kind} size={14} />
+            <span class="tname">{titleOf(t)}</span>
             {#if t.kind === 'console' && t.database}<span class="tdb">{t.database}</span>{/if}
             <button class="ghost close" title="Close" onclick={(e) => (e.stopPropagation(), closeTab(t.id))}><Icon name="x" size={13} /></button>
           </div>
@@ -106,8 +114,10 @@
               <!-- Restored tabs mount when first opened, so startup doesn't connect and query for each. -->
             {:else if t.kind === 'console'}
               <Console tab={t} active={tabs.active === t.id} />
-            {:else}
+            {:else if t.kind === 'table'}
               <TableView tab={t} active={tabs.active === t.id} />
+            {:else}
+              <Compare tab={t} />
             {/if}
           </div>
         {/each}

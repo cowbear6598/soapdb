@@ -41,6 +41,9 @@ fn main() {
             commands::table_count,
             commands::preview_changes,
             commands::apply_changes,
+            commands::compare,
+            commands::compare_script,
+            commands::compare_apply,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start soapdb");

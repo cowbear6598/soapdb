@@ -7,7 +7,7 @@ use std::time::Duration;
 use soapdb_core::edit::{self, Change, PageRequest};
 use soapdb_core::meta::{self, ObjectKind, TableRef};
 use soapdb_core::{CancellationToken, Encryption, Error, Profile, Session};
-use soapdb_core::{connstr, console};
+use soapdb_core::{compare, connstr, console};
 
 fn profile() -> Option<(Profile, String)> {
     let host = std::env::var("SOAPDB_TEST_HOST").ok()?;
@@ -39,6 +39,17 @@ async fn exec(s: &mut Session, sql: &str) -> soapdb_core::session::BatchOutput {
     out
 }
 
+/// Leaves the session in the new, empty database.
+async fn fresh_database(s: &mut Session, db: &str) {
+    exec(
+        s,
+        &format!("IF DB_ID('{db}') IS NOT NULL BEGIN ALTER DATABASE {db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {db} END"),
+    )
+    .await;
+    exec(s, &format!("CREATE DATABASE {db}")).await;
+    s.use_database(db).await.unwrap();
+}
+
 const TYPES: &str = "
 CREATE TABLE dbo.types (
   id int IDENTITY PRIMARY KEY,
@@ -51,9 +62,7 @@ CREATE TABLE dbo.types (
 #[tokio::test]
 async fn end_to_end() {
     let Some(mut s) = session(None).await else { return };
-    exec(&mut s, "IF DB_ID('soapdb_test') IS NOT NULL BEGIN ALTER DATABASE soapdb_test SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE soapdb_test END").await;
-    exec(&mut s, "CREATE DATABASE soapdb_test").await;
-    s.use_database("soapdb_test").await.unwrap();
+    fresh_database(&mut s, "soapdb_test").await;
     assert_eq!(s.info().await.unwrap().database, "soapdb_test");
     exec(&mut s, TYPES).await;
     exec(&mut s, "CREATE VIEW dbo.v_types AS SELECT id FROM dbo.types").await;
@@ -197,7 +206,7 @@ async fn console_runs_what_the_caret_or_selection_points_at() {
     assert_eq!(names(&run(&mut s, text, 3, 3, false).await.unwrap()), ["a"]);
     assert_eq!(names(&run(&mut s, text, at("2 as b") + 6, at("2 as b") + 6, false).await.unwrap()), ["b"]);
     assert_eq!(names(&run(&mut s, text, at("4 as d"), at("4 as d"), false).await.unwrap()), ["c", "d"]);
-    // A caret in the middle of a wide gap runs nothing (was: the statement above).
+    // A caret in the middle of a wide gap runs nothing.
     let gap = at("end\n\n\n\n") + 5;
     assert!(run(&mut s, text, gap, gap, false).await.is_err());
     let all = run(&mut s, text, 0, 0, true).await.unwrap();
@@ -215,7 +224,6 @@ async fn console_runs_what_the_caret_or_selection_points_at() {
     assert_eq!(err.line, Some(4));
     assert!(out.failed && out.info.is_some());
 
-    // A plain UPDATE reports how many rows it touched.
     exec(&mut s, "CREATE TABLE #t (a int); INSERT #t VALUES (1), (2)").await;
     let out = console::run(&mut s, "update #t set a = a", (0, 0), true, 100, &cancel).await.unwrap();
     assert!(out.messages[0].text.starts_with("2 rows affected"), "{:?}", out.messages);
@@ -234,4 +242,123 @@ async fn connects_with_a_pasted_connection_string() {
         assert_eq!(s.info().await.unwrap().database, "master");
         s.close().await;
     }
+}
+
+const COMPARE_SOURCE: &[&str] = &[
+    "CREATE SCHEMA sales",
+    "CREATE FUNCTION dbo.f_double(@x int) RETURNS int AS BEGIN RETURN @x * 2 END",
+    "CREATE TABLE dbo.customers (
+       id int IDENTITY(1,1) NOT NULL CONSTRAINT PK_customers PRIMARY KEY,
+       name nvarchar(100) NOT NULL,
+       email varchar(200) NULL,
+       status tinyint NOT NULL CONSTRAINT DF_customers_status DEFAULT (1),
+       created datetime2(3) NOT NULL DEFAULT (sysutcdatetime()),
+       Note nvarchar(20) NULL,
+       doubled AS (dbo.f_double(id)),
+       name_upper AS (upper(name)),
+       CONSTRAINT UQ_customers_name UNIQUE (name),
+       CONSTRAINT CK_customers_status CHECK (status < 10))",
+    "CREATE INDEX IX_customers_email ON dbo.customers (email DESC) INCLUDE (status) WHERE email IS NOT NULL",
+    "CREATE TABLE sales.orders (
+       id bigint NOT NULL PRIMARY KEY,
+       customer_id int NOT NULL,
+       total decimal(18,2) NOT NULL,
+       CONSTRAINT FK_orders_customers FOREIGN KEY (customer_id) REFERENCES dbo.customers (id) ON DELETE CASCADE)",
+    "CREATE VIEW dbo.v_customers AS SELECT id, name FROM dbo.customers",
+    "CREATE VIEW dbo.a_first AS SELECT id FROM dbo.v_customers WHERE id < 10",
+    "CREATE PROCEDURE dbo.p_get @id int AS SELECT * FROM dbo.customers WHERE id = @id",
+    "CREATE TRIGGER dbo.tr_customers ON dbo.customers AFTER INSERT AS SET NOCOUNT ON",
+];
+
+const COMPARE_TARGET: &[&str] = &[
+    "CREATE TABLE dbo.customers (
+       id int IDENTITY(1,1) NOT NULL CONSTRAINT PK_customers PRIMARY KEY,
+       name nvarchar(50) NULL,
+       status tinyint NOT NULL CONSTRAINT DF_customers_status DEFAULT (0),
+       created datetime2(3) NOT NULL DEFAULT (sysutcdatetime()),
+       note nvarchar(20) NULL,
+       legacy int NULL,
+       name_upper AS (upper(name)),
+       CONSTRAINT UQ_customers_name UNIQUE (name),
+       CONSTRAINT CK_customers_status CHECK (status < 5))",
+    "CREATE INDEX IX_customers_legacy ON dbo.customers (legacy)",
+    // Not in the source, and its foreign key stops working once customers.name is widened.
+    "CREATE TABLE dbo.audit (
+       id int NOT NULL PRIMARY KEY,
+       customer_name nvarchar(50) NULL CONSTRAINT FK_audit_customers FOREIGN KEY REFERENCES dbo.customers (name))",
+    "CREATE VIEW dbo.v_customers AS SELECT id FROM dbo.customers",
+    "CREATE PROCEDURE dbo.p_old AS SELECT 1",
+    "CREATE FUNCTION dbo.p_get() RETURNS int AS BEGIN RETURN 1 END",
+    "INSERT dbo.customers (name, status, legacy) VALUES (N'kept', 3, 7)",
+];
+
+#[tokio::test]
+async fn compare_makes_the_target_match_the_source() {
+    let Some(mut s) = session(None).await else { return };
+    let (src, dst) = ("soapdb_cmp_src", "soapdb_cmp_dst");
+    for (db, setup) in [(src, COMPARE_SOURCE), (dst, COMPARE_TARGET)] {
+        fresh_database(&mut s, db).await;
+        for sql in setup {
+            exec(&mut s, sql).await;
+        }
+    }
+    s.use_database("master").await.unwrap();
+    async fn both(s: &mut Session) -> compare::Comparison {
+        let source = compare::read(s, "soapdb_cmp_src").await.unwrap();
+        let target = compare::read(s, "soapdb_cmp_dst").await.unwrap();
+        compare::Comparison::new(source, target)
+    }
+    let cancel = CancellationToken::new();
+
+    let source = compare::read(&mut s, src).await.unwrap();
+    let same = compare::Comparison::new(source.clone(), source);
+    assert!(same.differences.is_empty(), "{:#?}", same.differences);
+    assert_eq!(same.identical, 8);
+
+    let c = both(&mut s).await;
+    let found: Vec<(String, compare::Change)> = c.differences.iter().map(|d| (d.id.clone(), d.change)).collect();
+    use compare::Change::{Add, Modify, Remove};
+    let expected = [
+        ("schema:sales", Add),
+        ("table:[dbo].[audit]", Remove),
+        ("table:[dbo].[customers]", Modify),
+        ("table:[sales].[orders]", Add),
+        ("module:[dbo].[a_first]", Add),
+        ("module:[dbo].[v_customers]", Modify),
+        ("module:[dbo].[f_double]", Add),
+        ("module:[dbo].[p_get]", Modify),
+        ("module:[dbo].[p_old]", Remove),
+        ("module:[dbo].[tr_customers]", Add),
+    ];
+    assert_eq!(found, expected.map(|(id, change)| (id.to_string(), change)));
+    assert!(c.script(&[]).batches.is_empty());
+
+    // Keeping dbo.audit: its foreign key can't be put back, so the whole script is undone.
+    let all: Vec<String> = c.differences.iter().map(|d| d.id.clone()).collect();
+    let without_audit: Vec<String> = all.iter().filter(|id| !id.contains("audit")).cloned().collect();
+    let script = c.script(&without_audit);
+    let failure = compare::apply(&mut s, dst, &script.batches, &cancel).await.unwrap().expect("should fail");
+    assert!(failure.rolled_back, "{failure:?}");
+    assert!(script.batches[failure.batch.unwrap()].contains("FK_audit_customers"), "{failure:?}");
+    assert_eq!(s.info().await.unwrap().transactions, 0);
+    assert_eq!(both(&mut s).await.differences.len(), expected.len());
+
+    let script = c.script(&all);
+    println!("{}", script.batches.join("\nGO\n"));
+    for w in &script.warnings {
+        println!("{:?} {} {}", w.level, w.object, w.text);
+    }
+    assert!(script.warnings.iter().any(|w| w.level == compare::Level::Danger && w.text.contains("[legacy]")));
+    let failure = compare::apply(&mut s, dst, &script.batches, &cancel).await.unwrap();
+    assert!(failure.is_none(), "{failure:?}");
+    let after = both(&mut s).await;
+    assert!(after.differences.is_empty(), "{:#?}", after.differences);
+
+    // The row survived the column changes.
+    let out = exec(&mut s, "SELECT name, status, email, name_upper, doubled, Note FROM soapdb_cmp_dst.dbo.customers").await;
+    let row: Vec<Option<&str>> = out.results[0].rows[0].iter().map(|c| c.as_deref()).collect();
+    assert_eq!(row, [Some("kept"), Some("3"), None, Some("KEPT"), Some("2"), None]);
+    assert_eq!(out.results[0].columns[5].name, "Note");
+
+    assert!(compare::apply(&mut s, "soapdb_no_such_db", &script.batches, &cancel).await.is_err());
 }

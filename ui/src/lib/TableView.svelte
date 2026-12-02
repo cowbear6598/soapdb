@@ -104,7 +104,7 @@
     loading = true
     error = null
     try {
-      const page = await withPassword(tab.profileId, () =>
+      const page = await withPassword(() =>
         api.tablePage(tab.id, { table: tab.table, filter, order, offset, limit }, recount),
       )
       if (my !== seq || !page) return

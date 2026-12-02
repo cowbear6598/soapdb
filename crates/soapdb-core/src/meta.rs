@@ -153,7 +153,7 @@ pub async fn objects(session: &mut Session, database: &str) -> Result<Objects> {
     Ok(Objects { schemas: schemas.iter().map(|r| text(r, 0)).collect(), objects })
 }
 
-fn full_type(name: &str, max_length: i16, precision: u8, scale: u8) -> String {
+pub(crate) fn full_type(name: &str, max_length: i16, precision: u8, scale: u8) -> String {
     match name {
         "varchar" | "char" | "varbinary" | "binary" => {
             format!("{name}({})", if max_length == -1 { "max".into() } else { max_length.to_string() })

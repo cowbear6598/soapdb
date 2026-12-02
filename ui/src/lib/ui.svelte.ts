@@ -1,4 +1,4 @@
-import { api, PASSWORD_REQUIRED, type Profile } from './api'
+import { api, passwordNeededFor, type Endpoint, type Profile } from './api'
 
 export const ui = $state({
   toast: null as { text: string; error: boolean } | null,
@@ -26,31 +26,39 @@ export function ask(title: string, opts: { detail?: string; placeholder?: string
 
 export const profileById = (id: string) => ui.profiles.find((p) => p.id === id)
 
+export const server = (p: Profile) => `${p.host}${p.port ? `,${p.port}` : ''}`
+
+export const endpointLabel = (e: Endpoint) => `${profileById(e.profile_id)?.name ?? 'missing connection'} · ${e.database}`
+
 /**
- * Runs `fn`; if the backend needs the connection's password, asks for it (up to three times),
- * connects, and runs it again. Returns undefined when the user cancels or no password worked.
+ * Runs `fn`; whenever the backend needs a connection's password, asks for it, connects, and
+ * runs it again. Returns undefined when the user cancels or three passwords were wrong.
  */
-export async function withPassword<T>(profileId: string, fn: () => Promise<T>): Promise<T | undefined> {
-  try {
-    return await fn()
-  } catch (e) {
-    if (String(e) !== PASSWORD_REQUIRED) throw e
-  }
-  const p = profileById(profileId)
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const pw = await ask(`Password for ${p?.name ?? 'connection'}`, {
-      detail: p ? `${p.user} @ ${p.host}${p.port ? `,${p.port}` : ''}` : undefined,
-      password: true,
-    })
-    if (pw === null) return undefined
+export async function withPassword<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  let wrong = 0
+  for (;;) {
+    let profileId: string
     try {
-      await api.connect(profileId, pw)
       return await fn()
     } catch (e) {
-      notify(String(e), true)
+      const needed = passwordNeededFor(e)
+      if (needed === null) throw e
+      profileId = needed
+    }
+    const p = profileById(profileId)
+    for (;;) {
+      if (wrong === 3) return undefined
+      const pw = await ask(`Password for ${p?.name ?? 'connection'}`, { detail: p ? `${p.user} @ ${server(p)}` : undefined, password: true })
+      if (pw === null) return undefined
+      try {
+        await api.connect(profileId, pw)
+        break
+      } catch (e) {
+        notify(String(e), true)
+        wrong++
+      }
     }
   }
-  return undefined
 }
 
 export async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {

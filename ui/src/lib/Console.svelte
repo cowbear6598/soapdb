@@ -1,13 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, type CompletionSchema, type Database, type Executed, type SessionInfo } from './api'
+  import { api, type CompletionSchema, type Executed, type SessionInfo } from './api'
   import ContextMenu from './ContextMenu.svelte'
+  import DatabaseSelect from './DatabaseSelect.svelte'
   import Grid, { type GridColumn, type GridRow } from './Grid.svelte'
   import Icon from './Icon.svelte'
   import Resizer from './Resizer.svelte'
   import SqlEditor from './SqlEditor.svelte'
   import ValueModal from './ValueModal.svelte'
-  import { completionFor, consoleText, persist, saveConsoleText, tabs, takePending, type ConsoleTab } from './tabs.svelte'
+  import { completionFor, consoleText, saveConsoleText, tabs, takePending, type ConsoleTab } from './tabs.svelte'
   import { attempt, profileById, withPassword } from './ui.svelte'
 
   let { tab, active }: { tab: ConsoleTab; active: boolean } = $props()
@@ -25,7 +26,6 @@
   // svelte-ignore state_referenced_locally
   const initialText = takePending(tab.id) ?? consoleText(tab.id)
   let schema = $state<CompletionSchema>({})
-  let databases = $state<Database[]>([])
   let info = $state<SessionInfo | null>(null)
   let running = $state(false)
   let elapsed = $state(0)
@@ -114,7 +114,7 @@
     const timer = setInterval(() => (elapsed = Date.now() - started), 100)
     editor.markError(null)
     try {
-      const out = await withPassword(tab.profileId, () => api.run(tab.id, text, from, to, all, maxRows))
+      const out = await withPassword(() => api.run(tab.id, text, from, to, all, maxRows))
       if (!out) return
       editor.flash(out.range)
       if (out.range) addLog('sql', text.slice(out.range[0], out.range[1]))
@@ -136,20 +136,11 @@
 
   function setInfo(i: SessionInfo) {
     info = i
-    if (tab.database !== i.database) {
-      tab.database = i.database
-      persist()
-    }
-  }
-
-  async function loadDatabases() {
-    if (databases.length) return
-    const list = await attempt(() => withPassword(tab.profileId, () => api.databases(tab.profileId)))
-    if (list) databases = list
+    tab.database = i.database
   }
 
   async function switchDatabase(name: string) {
-    const i = await attempt(() => withPassword(tab.profileId, () => api.setDatabase(tab.id, name)))
+    const i = await attempt(() => withPassword(() => api.setDatabase(tab.id, name)))
     if (i) setInfo(i)
   }
 
@@ -183,19 +174,7 @@
     {/if}
     <span class="sep"></span>
     <span class="conn" style:--c={profile?.color ?? 'var(--muted)'}>{profile?.name ?? 'missing connection'}</span>
-    <select
-      value={database ?? ''}
-      title="Database"
-      onpointerdown={loadDatabases}
-      onfocus={loadDatabases}
-      onchange={(e) => switchDatabase(e.currentTarget.value)}
-    >
-      {#if database && !databases.some((d) => d.name === database)}<option value={database}>{database}</option>{/if}
-      {#if !database}<option value="">(default database)</option>{/if}
-      {#each databases as d (d.name)}
-        <option value={d.name} disabled={!d.available}>{d.name}</option>
-      {/each}
-    </select>
+    <DatabaseSelect profileId={tab.profileId} value={database} placeholder="(default database)" onchange={switchDatabase} />
     {#if info && info.transactions > 0}
       <span class="tx" title="Open transactions in this console's session">TX {info.transactions}</span>
       <button class="ghost" onclick={() => endTransaction('COMMIT')}><Icon name="check" size={14} />Commit</button>
@@ -308,7 +287,6 @@
   .results .tabs { flex-shrink: 0; overflow-x: auto; }
   .count.err { color: var(--red); }
   .gridwrap { flex: 1; min-height: 0; }
-  .banner { padding: 4px 12px; font-size: 12px; color: var(--yellow); background: color-mix(in srgb, var(--yellow) 8%, transparent); border-bottom: 1px solid var(--border); }
   .log { flex: 1; overflow: auto; padding: 8px 12px; font-size: 12px; user-select: text; -webkit-user-select: text; }
   .line { display: flex; gap: 10px; padding: 1px 0; white-space: pre-wrap; word-break: break-word; }
   .line .time { color: var(--faint); flex-shrink: 0; }

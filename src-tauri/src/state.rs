@@ -1,4 +1,4 @@
-//! Each console or table tab has its own session, and each connection has one
+//! Each tab has its own session, and each connection has one
 //! more for the database explorer, kept in a separate map so a tab id can never
 //! reach it. Sessions connect on first use and reconnect once they break.
 
@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 
+use soapdb_core::compare::Comparison;
 use soapdb_core::meta::{self, ColumnInfo, TableRef};
 use soapdb_core::session::CANNOT_OPEN_DATABASE;
 use soapdb_core::{CancellationToken, Error, Profile, ProfileStore, Result, Session, SessionInfo};
@@ -22,6 +23,8 @@ pub struct Slot {
     cancel: Mutex<CancellationToken>,
     /// A table tab's column details, so paging and edits don't re-read the catalog.
     columns: Mutex<Option<(TableRef, Vec<ColumnInfo>)>>,
+    /// A compare tab's last comparison: what its scripts are made from.
+    comparison: Mutex<Option<Arc<Comparison>>>,
 }
 
 impl Slot {
@@ -32,7 +35,16 @@ impl Slot {
             conn: AsyncMutex::new(None),
             cancel: Mutex::new(CancellationToken::new()),
             columns: Mutex::new(None),
+            comparison: Mutex::new(None),
         })
+    }
+
+    pub fn set_comparison(&self, comparison: Arc<Comparison>) {
+        *self.comparison.lock().unwrap() = Some(comparison);
+    }
+
+    pub fn comparison(&self) -> Result<Arc<Comparison>> {
+        self.comparison.lock().unwrap().clone().ok_or_else(|| Error::Invalid("compare the databases again first".into()))
     }
 
     pub fn cancel(&self) {
@@ -92,11 +104,19 @@ impl AppState {
                 return Ok(p);
             }
         }
-        Err(Error::PasswordRequired)
+        Err(Error::PasswordRequired(profile.id.clone()))
     }
 
     pub fn open(&self, session_id: &str, profile_id: &str, database: Option<String>) {
         self.slots.lock().unwrap().tabs.entry(session_id.to_string()).or_insert_with(|| Slot::new(profile_id, database));
+    }
+
+    /// Starts the tab's session over, on what may be another connection.
+    pub async fn reopen(&self, session_id: &str, profile_id: &str, database: Option<String>) -> Arc<Slot> {
+        self.close(session_id).await;
+        let slot = Slot::new(profile_id, database);
+        self.slots.lock().unwrap().tabs.insert(session_id.to_string(), slot.clone());
+        slot
     }
 
     pub fn slot(&self, session_id: &str) -> Result<Arc<Slot>> {

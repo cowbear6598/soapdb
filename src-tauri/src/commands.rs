@@ -1,11 +1,14 @@
 //! Errors cross as plain strings the UI shows as-is.
 
-use serde::Serialize;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use soapdb_core::compare::{self, Comparison, Failure, Script};
 use soapdb_core::connstr::{self, Parsed};
 use soapdb_core::console::{self, RunOutput};
 use soapdb_core::edit::{self, Change, PageRequest};
 use soapdb_core::meta::{self, ColumnInfo, CompletionSchema, Database, ForeignKey, IndexInfo, Objects, TableRef};
-use soapdb_core::session::LOGIN_FAILED;
+use soapdb_core::session::{LOGIN_FAILED, literal};
 use soapdb_core::{Error, Profile, ResultSet, Session, SessionInfo};
 use tauri::State;
 
@@ -258,7 +261,7 @@ fn inline(sql: &str, params: &[String]) -> String {
     let mut out = sql.to_string();
     // Highest first, so @P1 doesn't match inside @P10.
     for (i, p) in params.iter().enumerate().rev() {
-        out = out.replace(&format!("@P{}", i + 1), &format!("N'{}'", p.replace('\'', "''")));
+        out = out.replace(&format!("@P{}", i + 1), &literal(p));
     }
     out
 }
@@ -269,4 +272,42 @@ pub async fn apply_changes(state: State<'_, AppState>, session_id: String, table
     let mut locked = state.lock(&slot).await?;
     let columns = locked.columns(&table, false).await?;
     Ok(edit::apply(&mut locked, &table, &columns, &changes).await?)
+}
+
+// ---- schema compare --------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct Endpoint {
+    profile_id: String,
+    database: String,
+}
+
+/// Reads both databases and keeps the result with the tab's session, which from
+/// here on is on the target: `compare_script` and `compare_apply` go by it.
+#[tauri::command]
+pub async fn compare(state: State<'_, AppState>, id: String, source: Endpoint, target: Endpoint) -> Res<Arc<Comparison>> {
+    let slot = state.reopen(&id, &target.profile_id, Some(target.database.clone())).await;
+    let explorer = state.explorer(&source.profile_id);
+    let (source, target) = tokio::try_join!(async { compare::read(&mut *state.lock(&explorer).await?, &source.database).await }, async {
+        compare::read(&mut *state.lock(&slot).await?, &target.database).await
+    },)?;
+    let comparison = Arc::new(Comparison::new(source, target));
+    slot.set_comparison(comparison.clone());
+    Ok(comparison)
+}
+
+#[tauri::command]
+pub fn compare_script(state: State<'_, AppState>, id: String, selected: Vec<String>) -> Res<Script> {
+    Ok(state.slot(&id)?.comparison()?.script(&selected))
+}
+
+/// Runs a script on the compared target as one transaction. `batches` is what the
+/// user was shown, so exactly that runs. None means it was committed.
+#[tauri::command]
+pub async fn compare_apply(state: State<'_, AppState>, id: String, batches: Vec<String>) -> Res<Option<Failure>> {
+    let slot = state.slot(&id)?;
+    let database = slot.comparison()?.target.database.clone();
+    let mut locked = state.lock(&slot).await?;
+    let cancel = locked.new_cancel();
+    Ok(compare::apply(&mut locked, &database, &batches, &cancel).await?)
 }

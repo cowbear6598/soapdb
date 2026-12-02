@@ -17,6 +17,13 @@ Tauri 2 + Rust ([tiberius](https://crates.io/crates/tiberius)) + Svelte 5 + Code
   Set NULL, add / delete rows, preview the SQL, Submit (`⌘⏎`). All changes run in one transaction and every
   UPDATE / DELETE must hit exactly one row (primary key, or all comparable columns when there is none), otherwise nothing is saved.
 
+- **Schema compare**: pick a source and a target database (on any two connections) and see what differs:
+  tables with their columns, keys, indexes, constraints and defaults, views, functions, procedures and triggers,
+  each as a side-by-side DDL diff. Tick what to bring over, preview the script that updates the target, then
+  run it: it asks twice, names what loses data, and runs as one transaction, so a failure changes nothing.
+  Not compared: users and permissions, user-defined types, sequences, synonyms, columnstore / XML / spatial
+  indexes, and table data. Not scripted (it says so): changes to IDENTITY, which need the table rebuilt.
+
 ## Develop
 
 ```sh

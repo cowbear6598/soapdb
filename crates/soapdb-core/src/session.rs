@@ -203,6 +203,10 @@ pub fn quote(name: &str) -> String {
     format!("[{}]", name.replace(']', "]]"))
 }
 
+pub fn literal(text: &str) -> String {
+    format!("N'{}'", text.replace('\'', "''"))
+}
+
 pub(crate) fn text(row: &tiberius::Row, i: usize) -> String {
     row.get::<&str, _>(i).unwrap_or_default().to_string()
 }
