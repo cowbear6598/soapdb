@@ -1,4 +1,4 @@
-//! Saved connections. Passwords never go in this file: they live in the OS keychain.
+//! Passwords never go in the connections file: they live in the OS keychain.
 
 use std::path::PathBuf;
 
@@ -49,13 +49,18 @@ fn yes() -> bool {
     true
 }
 
+/// Splits `host\INSTANCE`.
+pub fn host_and_instance(host: &str) -> (&str, Option<&str>) {
+    match host.split_once('\\') {
+        Some((h, i)) if !i.trim().is_empty() => (h.trim(), Some(i.trim())),
+        Some((h, _)) => (h.trim(), None),
+        None => (host.trim(), None),
+    }
+}
+
 impl Profile {
     pub fn host_and_instance(&self) -> (&str, Option<&str>) {
-        match self.host.split_once('\\') {
-            Some((h, i)) if !i.trim().is_empty() => (h.trim(), Some(i.trim())),
-            Some((h, _)) => (h.trim(), None),
-            None => (self.host.trim(), None),
-        }
+        host_and_instance(&self.host)
     }
 
     pub fn validate(&self) -> Result<()> {

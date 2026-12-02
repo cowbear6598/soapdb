@@ -1,3 +1,4 @@
+pub mod connstr;
 pub mod console;
 pub mod edit;
 mod error;

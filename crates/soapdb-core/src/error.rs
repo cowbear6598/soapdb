@@ -4,7 +4,6 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// A server-side error, such as a syntax error or a missing object.
     /// `line` is relative to the batch that was sent.
     #[error("[{code}] {message}")]
     Server { code: u32, message: String, line: u32 },

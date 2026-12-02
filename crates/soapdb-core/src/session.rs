@@ -1,5 +1,5 @@
-//! One connection to the server. Every console and table tab gets its own,
-//! like Rider, so a long query in one never blocks another.
+//! Every console and table tab gets its own connection, like Rider,
+//! so a long query in one never blocks another.
 
 use std::time::Duration;
 
@@ -199,7 +199,6 @@ async fn collect(client: &mut Conn, sql: &str, max_rows: usize, out: &mut BatchO
     Ok(())
 }
 
-/// `[name]` with `]` doubled.
 pub fn quote(name: &str) -> String {
     format!("[{}]", name.replace(']', "]]"))
 }

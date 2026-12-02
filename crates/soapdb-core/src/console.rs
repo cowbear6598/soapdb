@@ -35,7 +35,6 @@ pub struct RunOutput {
     pub range: Option<(usize, usize)>,
     pub results: Vec<Executed>,
     pub messages: Vec<Message>,
-    /// The run stopped on an error.
     pub failed: bool,
     /// Where the session ended up; None if it broke.
     pub info: Option<SessionInfo>,

@@ -6,7 +6,6 @@ use soapdb_core::{Error, Result};
 
 const SERVICE: &str = "soapdb";
 
-/// Connection passwords in the OS keychain, keyed by connection id.
 /// Each keychain read can make macOS ask for the login password, so a value is
 /// read at most once per app run and kept here.
 #[derive(Default)]

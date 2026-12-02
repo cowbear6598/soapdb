@@ -1,6 +1,7 @@
-//! IPC surface. Errors cross as plain strings the UI shows as-is.
+//! Errors cross as plain strings the UI shows as-is.
 
 use serde::Serialize;
+use soapdb_core::connstr::{self, Parsed};
 use soapdb_core::console::{self, RunOutput};
 use soapdb_core::edit::{self, Change, PageRequest};
 use soapdb_core::meta::{self, ColumnInfo, CompletionSchema, Database, ForeignKey, IndexInfo, Objects, TableRef};
@@ -48,6 +49,17 @@ pub async fn save_profile(state: State<'_, AppState>, profile: Profile, password
     }
     state.disconnect(&saved.id).await;
     Ok(saved)
+}
+
+/// `profile` is the one in the dialog; the string replaces its connection settings.
+#[tauri::command]
+pub fn parse_connection_string(text: String, profile: Profile) -> Res<Parsed> {
+    Ok(connstr::parse(&text, &profile)?)
+}
+
+#[tauri::command]
+pub fn format_connection_string(profile: Profile, password: Option<String>) -> String {
+    connstr::format(&profile, password.as_deref())
 }
 
 #[tauri::command]

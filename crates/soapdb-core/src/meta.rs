@@ -1,4 +1,4 @@
-//! Schema browsing. Every query names the database explicitly (`[db].sys.…`),
+//! Every query names the database explicitly (`[db].sys.…`),
 //! so one metadata session can serve all databases on the server.
 
 use std::collections::BTreeMap;
@@ -16,7 +16,6 @@ pub struct TableRef {
 }
 
 impl TableRef {
-    /// `[db].[schema].[name]`
     pub fn sql(&self) -> String {
         format!("{}.{}.{}", quote(&self.database), quote(&self.schema), quote(&self.name))
     }
@@ -115,7 +114,6 @@ pub struct Objects {
     pub objects: Vec<DbObject>,
 }
 
-/// Tables, views, procedures and functions.
 pub async fn objects(session: &mut Session, database: &str) -> Result<Objects> {
     let db = quote(database);
     let schemas = session

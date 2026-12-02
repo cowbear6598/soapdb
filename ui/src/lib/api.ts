@@ -115,7 +115,6 @@ export interface PageRequest {
 export interface Page extends ResultSet {
   /** Table column details, in the same order as `columns`. */
   info: ColumnInfo[]
-  /** The query that read the page. */
   sql: string
 }
 
@@ -131,6 +130,10 @@ export const api = {
   listProfiles: () => invoke<Profile[]>('list_profiles'),
   saveProfile: (profile: Profile, password: string | null) => invoke<Profile>('save_profile', { profile, password }),
   deleteProfile: (id: string) => invoke<void>('delete_profile', { id }),
+  /** The string replaces the profile's connection settings; password is null when it has none. */
+  parseConnectionString: (text: string, profile: Profile) =>
+    invoke<{ profile: Profile; password: string | null }>('parse_connection_string', { text, profile }),
+  formatConnectionString: (profile: Profile, password: string | null) => invoke<string>('format_connection_string', { profile, password }),
   testConnection: (profile: Profile, password: string | null) => invoke<string>('test_connection', { profile, password }),
   connect: (profileId: string, password: string | null = null) => invoke<Database[]>('connect', { profileId, password }),
   disconnect: (profileId: string) => invoke<void>('disconnect', { profileId }),
@@ -158,7 +161,6 @@ export const api = {
     invoke<number>('apply_changes', { sessionId, table, changes }),
 }
 
-/** `[name]` with `]` doubled, as SQL Server quotes identifiers. */
 export const quote = (name: string) => `[${name.replace(/]/g, ']]')}]`
 
 export const qualified = (t: TableRef) => `${quote(t.schema)}.${quote(t.name)}`

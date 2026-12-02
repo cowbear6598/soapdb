@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use soapdb_core::console;
 use soapdb_core::edit::{self, Change, PageRequest};
 use soapdb_core::meta::{self, ObjectKind, TableRef};
 use soapdb_core::{CancellationToken, Encryption, Error, Profile, Session};
+use soapdb_core::{connstr, console};
 
 fn profile() -> Option<(Profile, String)> {
     let host = std::env::var("SOAPDB_TEST_HOST").ok()?;
@@ -219,4 +219,19 @@ async fn console_runs_what_the_caret_or_selection_points_at() {
     exec(&mut s, "CREATE TABLE #t (a int); INSERT #t VALUES (1), (2)").await;
     let out = console::run(&mut s, "update #t set a = a", (0, 0), true, 100, &cancel).await.unwrap();
     assert!(out.messages[0].text.starts_with("2 rows affected"), "{:?}", out.messages);
+}
+
+#[tokio::test]
+async fn connects_with_a_pasted_connection_string() {
+    let Some((p, pw)) = profile() else { return };
+    let port = p.port.unwrap_or(1433);
+    let ado = connstr::format(&p, Some(&pw));
+    let jdbc =
+        format!("jdbc:sqlserver://{}:{port};databaseName=master;user={};password={{{pw}}};trustServerCertificate=true", p.host, p.user);
+    for text in [ado, jdbc] {
+        let parsed = connstr::parse(&text, &p).expect(&text);
+        let mut s = Session::connect(&parsed.profile, &parsed.password.unwrap(), None).await.expect("connect");
+        assert_eq!(s.info().await.unwrap().database, "master");
+        s.close().await;
+    }
 }

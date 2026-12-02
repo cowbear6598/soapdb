@@ -1,5 +1,3 @@
-//! Finds statements and `GO` batches in a T-SQL script without a full parser.
-//!
 //! A statement ends at `;`, at a blank line, or at a `GO` line, except inside
 //! `BEGIN … END` / `CASE … END` blocks and in the body of `CREATE PROCEDURE`
 //! (and functions, triggers and views), which runs to the next `GO` like it

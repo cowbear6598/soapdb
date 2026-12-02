@@ -29,7 +29,7 @@ body { user-select: none; -webkit-user-select: none; }
 
 input, textarea, button { font: inherit; color: inherit; }
 
-input {
+input, textarea {
   background: var(--panel-2);
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -39,8 +39,8 @@ input {
   user-select: text;
   -webkit-user-select: text;
 }
-input:focus { border-color: var(--blue); }
-input::placeholder { color: var(--faint); }
+input:focus, textarea:focus { border-color: var(--blue); }
+input::placeholder, textarea::placeholder { color: var(--faint); }
 
 button {
   background: var(--panel-2);

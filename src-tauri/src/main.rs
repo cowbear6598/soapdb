@@ -21,6 +21,8 @@ fn main() {
             commands::save_profile,
             commands::delete_profile,
             commands::test_connection,
+            commands::parse_connection_string,
+            commands::format_connection_string,
             commands::connect,
             commands::disconnect,
             commands::databases,

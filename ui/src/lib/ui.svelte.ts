@@ -27,8 +27,8 @@ export function ask(title: string, opts: { detail?: string; placeholder?: string
 export const profileById = (id: string) => ui.profiles.find((p) => p.id === id)
 
 /**
- * Runs `fn`; if the backend needs the connection's password, asks for it,
- * connects, and tries once more. Returns undefined when the user cancels.
+ * Runs `fn`; if the backend needs the connection's password, asks for it (up to three times),
+ * connects, and runs it again. Returns undefined when the user cancels or no password worked.
  */
 export async function withPassword<T>(profileId: string, fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -53,7 +53,6 @@ export async function withPassword<T>(profileId: string, fn: () => Promise<T>): 
   return undefined
 }
 
-/** Runs `fn`, showing any error as a toast. */
 export async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
     return await fn()

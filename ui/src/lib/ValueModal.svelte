@@ -73,11 +73,7 @@
   .dialog { width: min(760px, 90vw); height: min(560px, 80vh); padding: 14px; display: flex; flex-direction: column; gap: 10px; outline: none; }
   .head { display: flex; gap: 10px; align-items: baseline; }
   .title { font-weight: 600; }
-  textarea {
-    flex: 1; resize: none; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 5px;
-    padding: 8px; font-size: 12.5px; outline: none; user-select: text; -webkit-user-select: text;
-  }
-  textarea:focus { border-color: var(--blue); }
+  textarea { flex: 1; resize: none; background: var(--bg); padding: 8px; font-size: 12.5px; }
   .actions { display: flex; align-items: center; gap: 8px; }
   .grow { flex: 1; }
   .primary kbd { color: #1a1205; opacity: 0.6; }

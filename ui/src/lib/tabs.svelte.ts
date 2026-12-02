@@ -1,4 +1,4 @@
-// Open consoles and table editors. Kept in localStorage so they come back after a restart;
+// Tabs are kept in localStorage so they come back after a restart;
 // each console's text is stored under `console:<id>`.
 import { api, type CompletionSchema, type TableRef } from './api'
 import { uid } from './ui.svelte'
