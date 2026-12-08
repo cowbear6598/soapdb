@@ -170,13 +170,6 @@
     else delete edits[r]
   }
 
-  function setNull() {
-    const s = grid?.selection()
-    if (!s) return
-    for (let r = s.r0; r <= s.r1; r++)
-      for (let c = s.c0; c <= s.c1; c++) if (!columns[c].readonly && rows[r]?.status !== 'deleted') edit(r, c, null)
-  }
-
   function addRow() {
     inserted.push({ cells: info.map(() => undefined) })
     queueMicrotask(() => grid?.focus())
@@ -339,6 +332,7 @@
   <ContextMenu x={menu.x} y={menu.y} onclose={() => (menu = null)}>
     <button onclick={() => grid?.copy()}>Copy</button>
     <button onclick={() => grid?.copy(true)}>Copy with headers</button>
+    <button onclick={() => attempt(async () => grid?.paste())}>Paste</button>
     <button
       onclick={() => {
         const s = grid?.selection()
@@ -346,7 +340,7 @@
       }}>Edit value…</button
     >
     <hr />
-    <button onclick={setNull}>Set NULL</button>
+    <button onclick={() => grid?.fill(null)}>Set NULL</button>
     <button onclick={addRow}>Add row</button>
     <button onclick={() => deleteRows(selectedRows())}>Delete rows</button>
     <button onclick={() => revertRows(selectedRows())}>Revert selected</button>

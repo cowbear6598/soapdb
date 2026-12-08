@@ -189,20 +189,63 @@
     }
   }
 
-  function cellText(range: Range) {
-    const lines = []
-    for (let r = range.r0; r <= range.r1; r++) {
-      const cells = []
-      for (let c = range.c0; c <= range.c1; c++) cells.push(rows[r]?.cells[c] ?? '')
-      lines.push(cells.join('\t'))
-    }
-    return lines.join('\n')
-  }
+  /** The last copy, so pasting it back keeps NULLs and values holding tabs or line breaks. */
+  let copied: { text: string; cells: GridCell[][] } | null = null
 
   export async function copy(withHeaders = false) {
-    let text = cellText(range)
+    const cells = rows.slice(range.r0, range.r1 + 1).map((row) => row.cells.slice(range.c0, range.c1 + 1))
+    let text = cells.map((row) => row.map((v) => v ?? '').join('\t')).join('\n')
     if (withHeaders) text = columns.slice(range.c0, range.c1 + 1).map((c) => c.name).join('\t') + '\n' + text
+    copied = withHeaders ? null : { text, cells }
     await navigator.clipboard.writeText(text)
+  }
+
+  /** Writes one value into every cell of the selection that can be edited. */
+  export function fill(v: Cell) {
+    for (let r = range.r0; r <= range.r1; r++)
+      for (let c = range.c0; c <= range.c1; c++) if (canEdit(r, c) && v !== rows[r].cells[c]) onedit?.(r, c, v)
+  }
+
+  /**
+   * Writes clipboard text into the cells, from the top-left of the selection.
+   * A single copied value fills the whole selection.
+   */
+  export function pasteText(text: string) {
+    if (!editable || editing || !rows.length) return
+    let block: GridCell[][]
+    if (copied && copied.text === text) block = copied.cells
+    else {
+      const lines = text.replace(/\r\n?/g, '\n').split('\n')
+      if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
+      block = lines.map((line) => line.split('\t'))
+    }
+    if (!block.length) return
+    const [first] = block[0]
+    if (block.length === 1 && block[0].length === 1 && first !== undefined) return fill(first)
+    const width = block.reduce((w, line) => Math.max(w, line.length), 0)
+    const r1 = Math.min(rows.length - 1, range.r0 + block.length - 1)
+    const c1 = Math.min(columns.length - 1, range.c0 + width - 1)
+    const { r0, c0 } = range
+    for (let r = r0; r <= r1; r++)
+      for (let c = c0; c <= c1; c++) {
+        const v = block[r - r0][c - c0]
+        if (v !== undefined && canEdit(r, c) && v !== rows[r].cells[c]) onedit?.(r, c, v)
+      }
+    anchor = { r: r0, c: c0 }
+    head = { r: r1, c: c1 }
+  }
+
+  /** For the context menu. ⌘V arrives as a paste event instead, which needs no clipboard permission. */
+  export async function paste() {
+    pasteText(await navigator.clipboard.readText())
+  }
+
+  function onpaste(e: ClipboardEvent) {
+    if (editing || !editable) return
+    const text = e.clipboardData?.getData('text/plain')
+    if (text === undefined) return
+    e.preventDefault()
+    pasteText(text)
   }
 
   export function selectedRows() {
@@ -320,6 +363,7 @@
   bind:clientHeight={viewHeight}
   onscroll={() => (scrollTop = scroller.scrollTop)}
   onkeydown={keydown}
+  {onpaste}
 >
   <div class="inner" style:width="{totalWidth}px" style:height="{(rows.length + 1) * ROW}px">
     <div class="header" style:width="{totalWidth}px">

@@ -14,7 +14,7 @@ Tauri 2 + Rust ([tiberius](https://crates.io/crates/tiberius)) + Svelte 5 + Code
   - Several result tabs, an Output log with timings / affected rows / errors (click an error to jump to its line).
   - Schema-aware completion, database switcher, open-transaction indicator with Commit / Rollback, Cancel.
 - **Table editor**: paging, WHERE / ORDER BY boxes, sort by header, edit cells (type over or double-click),
-  Set NULL, add / delete rows, preview the SQL, Submit (`⌘⏎`). All changes run in one transaction and every
+  copy / paste cells (`⌘C` / `⌘V`; one copied value fills the selection), Set NULL, add / delete rows, preview the SQL, Submit (`⌘⏎`). All changes run in one transaction and every
   UPDATE / DELETE must hit exactly one row (primary key, or all comparable columns when there is none), otherwise nothing is saved.
 
 - **Schema compare**: pick a source and a target database (on any two connections) and see what differs:
