@@ -1,9 +1,11 @@
-//! DDL for the parts of a table. The same text is shown in the diff, compared to
-//! tell whether two constraints are the same, and run to create them.
+//! The same text is shown in the diff, compared to tell whether two constraints
+//! are the same, and run to create them.
 
 use std::collections::BTreeSet;
 
-use super::model::{Check, Column, DefaultConstraint, ForeignKey, Index, Key, KeyColumn, Module, Name, Table, column_set, fold};
+use super::model::{
+    Check, Column, DefaultConstraint, ForeignKey, Index, Key, KeyColumn, Module, Name, Permission, Table, column_set, fold,
+};
 use crate::script;
 use crate::session::quote;
 
@@ -131,8 +133,16 @@ pub fn drop_column(table: &Name, name: &str) -> String {
     format!("ALTER TABLE {} DROP COLUMN {}", table.sql(), quote(name))
 }
 
+pub fn drop_table(table: &Name) -> String {
+    format!("DROP TABLE {}", table.sql())
+}
+
 pub fn create_schema(name: &str) -> String {
     format!("CREATE SCHEMA {}", quote(name))
+}
+
+pub fn drop_schema(name: &str) -> String {
+    format!("DROP SCHEMA {}", quote(name))
 }
 
 /// A key, index or check: what has to step aside while the columns it uses change.
@@ -214,13 +224,43 @@ pub fn create_table(t: &Table, with_foreign_keys: bool) -> String {
     format!("CREATE TABLE {} (\n    {}\n)", t.name.sql(), lines.join(",\n    "))
 }
 
+fn securable(p: &Permission, object: &Name) -> String {
+    let column = p.column.as_ref().map(|c| format!(" ({})", quote(c))).unwrap_or_default();
+    format!("{} ON OBJECT::{}{column}", p.permission, object.sql())
+}
+
+pub fn permission(p: &Permission, object: &Name) -> String {
+    let (verb, option) = match p.state.as_str() {
+        "DENY" => ("DENY", ""),
+        "GRANT_WITH_GRANT_OPTION" => ("GRANT", " WITH GRANT OPTION"),
+        _ => ("GRANT", ""),
+    };
+    format!("{verb} {} TO {}{option}", securable(p, object), quote(&p.grantee))
+}
+
+/// Takes back a grant or a deny. What the grantee passed on with a grant option goes too.
+pub fn revoke(p: &Permission, object: &Name) -> String {
+    let cascade = if p.state == "GRANT_WITH_GRANT_OPTION" { " CASCADE" } else { "" };
+    format!("REVOKE {} FROM {}{cascade}", securable(p, object), quote(&p.grantee))
+}
+
+/// Permissions as they'd be written for an object called `name`, folded: the same on both sides when equal.
+pub fn permissions(list: &[Permission], name: &Name) -> BTreeSet<String> {
+    list.iter().map(|p| fold(&permission(p, name))).collect()
+}
+
+/// Statements that follow an object's own in the diff view, in a fixed order.
+fn statements(list: impl Iterator<Item = String>) -> String {
+    sorted(list.collect()).iter().map(|s| format!("\n{s};\n")).collect()
+}
+
+fn permission_lines(list: &[Permission], name: &Name) -> String {
+    statements(list.iter().map(|p| permission(p, name)))
+}
+
 /// The whole table, for the diff view.
 pub fn table(t: &Table) -> String {
-    let mut out = create_table(t, true) + ";\n";
-    for i in sorted(t.indexes.iter().map(|i| index(&t.name, i)).collect()) {
-        out += &format!("\n{i};\n");
-    }
-    out
+    create_table(t, true) + ";\n" + &statements(t.indexes.iter().map(|i| index(&t.name, i))) + &permission_lines(&t.permissions, &t.name)
 }
 
 /// Keys, indexes, checks and foreign keys as they'd be written for a table called `name`.
@@ -235,10 +275,11 @@ pub fn normalize(definition: &str) -> String {
 }
 
 pub fn module(m: &Module) -> String {
-    match &m.definition {
+    let definition = match &m.definition {
         Some(d) => normalize(d) + "\n",
         None => "-- Encrypted: the definition can't be read.\n".to_string(),
-    }
+    };
+    definition + &permission_lines(&m.permissions, &m.name)
 }
 
 pub fn drop_module(m: &Module) -> String {

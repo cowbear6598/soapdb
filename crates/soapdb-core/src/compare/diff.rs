@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::ddl;
-use super::model::{Column, DefaultConstraint, Module, ModuleKind, Name, Snapshot, Table, fold};
+use super::model::{Column, DefaultConstraint, Module, ModuleKind, Name, Permission, Snapshot, Table, fold};
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -61,7 +61,6 @@ pub struct Difference {
 }
 
 impl Difference {
-    /// `source` and `target`: the object's DDL on each side, None where it doesn't exist.
     fn new(kind: Kind, id: String, schema: &str, name: &str, source: Option<String>, target: Option<String>) -> Self {
         let change = match (&source, &target) {
             (Some(_), None) => Change::Add,
@@ -110,10 +109,20 @@ fn same_table(a: &Table, b: &Table) -> bool {
             b.columns.iter().any(|y| x.name == y.name && same_column(x, y) && same_default(x.default.as_ref(), y.default.as_ref()))
         })
         && ddl::parts(a, &b.name) == ddl::parts(b, &b.name)
+        && same_permissions(&a.permissions, &b.permissions, &b.name)
+}
+
+fn same_permissions(a: &[Permission], b: &[Permission], name: &Name) -> bool {
+    ddl::permissions(a, name) == ddl::permissions(b, name)
+}
+
+/// The modules say the same thing; their permissions are compared separately.
+pub fn same_definition(a: &Module, b: &Module) -> bool {
+    a.type_code == b.type_code && a.definition.as_deref().map(ddl::normalize) == b.definition.as_deref().map(ddl::normalize)
 }
 
 fn same_module(a: &Module, b: &Module) -> bool {
-    a.type_code == b.type_code && a.definition.as_deref().map(ddl::normalize) == b.definition.as_deref().map(ddl::normalize)
+    same_definition(a, b) && same_permissions(&a.permissions, &b.permissions, &b.name)
 }
 
 /// Pairs up two lists by key; either side may be missing.

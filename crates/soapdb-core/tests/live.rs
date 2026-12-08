@@ -191,7 +191,6 @@ async fn bad_password_is_reported_as_login_failed() {
     assert_eq!(err.server_code(), Some(soapdb_core::session::LOGIN_FAILED), "{err:?}");
 }
 
-/// What a console does with the caret, selections, `GO n` and errors.
 #[tokio::test]
 async fn console_runs_what_the_caret_or_selection_points_at() {
     let Some(mut s) = session(None).await else { return };
@@ -292,21 +291,30 @@ const COMPARE_TARGET: &[&str] = &[
     "INSERT dbo.customers (name, status, legacy) VALUES (N'kept', 3, 7)",
 ];
 
+/// Creates each database afresh from its statements, and leaves the session in master.
+async fn databases(s: &mut Session, list: &[(&str, &[&str])]) {
+    for (db, setup) in list {
+        fresh_database(s, db).await;
+        for sql in *setup {
+            exec(s, sql).await;
+        }
+    }
+    s.use_database("master").await.unwrap();
+}
+
+async fn compared(s: &mut Session, source: &str, target: &str) -> compare::Comparison {
+    let source = compare::read(s, source).await.unwrap();
+    let target = compare::read(s, target).await.unwrap();
+    compare::Comparison::new(source, target)
+}
+
 #[tokio::test]
 async fn compare_makes_the_target_match_the_source() {
     let Some(mut s) = session(None).await else { return };
     let (src, dst) = ("soapdb_cmp_src", "soapdb_cmp_dst");
-    for (db, setup) in [(src, COMPARE_SOURCE), (dst, COMPARE_TARGET)] {
-        fresh_database(&mut s, db).await;
-        for sql in setup {
-            exec(&mut s, sql).await;
-        }
-    }
-    s.use_database("master").await.unwrap();
+    databases(&mut s, &[(src, COMPARE_SOURCE), (dst, COMPARE_TARGET)]).await;
     async fn both(s: &mut Session) -> compare::Comparison {
-        let source = compare::read(s, "soapdb_cmp_src").await.unwrap();
-        let target = compare::read(s, "soapdb_cmp_dst").await.unwrap();
-        compare::Comparison::new(source, target)
+        compared(s, "soapdb_cmp_src", "soapdb_cmp_dst").await
     }
     let cancel = CancellationToken::new();
 
@@ -361,4 +369,81 @@ async fn compare_makes_the_target_match_the_source() {
     assert_eq!(out.results[0].columns[5].name, "Note");
 
     assert!(compare::apply(&mut s, "soapdb_no_such_db", &script.batches, &cancel).await.is_err());
+}
+
+/// A login that can read the data but not the definitions sees defaults as NULL;
+/// comparing that would report every default as missing.
+#[tokio::test]
+async fn compare_refuses_a_database_whose_definitions_it_cannot_read() {
+    let Some(mut s) = session(None).await else { return };
+    let db = "soapdb_cmp_hidden";
+    fresh_database(&mut s, db).await;
+    exec(&mut s, "CREATE TABLE dbo.t (id int NOT NULL, status tinyint NOT NULL DEFAULT ((1)))").await;
+    exec(&mut s, "IF SUSER_ID('soapdb_reader') IS NULL CREATE LOGIN soapdb_reader WITH PASSWORD = 'Soapdb_Reader#2026'").await;
+    exec(&mut s, "CREATE USER soapdb_reader FOR LOGIN soapdb_reader; ALTER ROLE db_datareader ADD MEMBER soapdb_reader").await;
+    assert!(compare::read(&mut s, db).await.is_ok());
+
+    let (mut p, _) = profile().unwrap();
+    p.user = "soapdb_reader".into();
+    let mut reader = Session::connect(&p, "Soapdb_Reader#2026", Some(db)).await.expect("connect");
+    let err = compare::read(&mut reader, db).await.err().expect("refused").to_string();
+    assert!(err.contains("VIEW DEFINITION"), "{err}");
+}
+
+#[tokio::test]
+async fn compare_moves_permissions_on_objects() {
+    let Some(mut s) = session(None).await else { return };
+    let (src, dst) = ("soapdb_perm_src", "soapdb_perm_dst");
+    let common = [
+        "CREATE ROLE bi",
+        "CREATE ROLE ops",
+        "CREATE TABLE dbo.supplier (id int NOT NULL PRIMARY KEY, name nvarchar(50) NULL)",
+        "CREATE TABLE dbo.same (id int NOT NULL)",
+        "GRANT SELECT ON dbo.same TO bi",
+        "CREATE PROCEDURE dbo.p_get AS SELECT 1",
+    ];
+    let source = [
+        "CREATE ROLE ghost",
+        "GRANT SELECT ON dbo.supplier TO bi",
+        "GRANT UPDATE ON dbo.supplier (name) TO ops",
+        "GRANT INSERT ON dbo.supplier TO ghost",
+        "GRANT EXECUTE ON dbo.p_get TO bi WITH GRANT OPTION",
+        "CREATE VIEW dbo.v AS SELECT id FROM dbo.supplier",
+        "GRANT SELECT ON dbo.v TO ops",
+    ];
+    let target = [
+        "GRANT SELECT, VIEW DEFINITION ON dbo.supplier TO bi",
+        "DENY DELETE ON dbo.supplier TO ops",
+        "GRANT EXECUTE ON dbo.p_get TO ops WITH GRANT OPTION",
+    ];
+    databases(&mut s, &[(src, &[&common[..], &source].concat()), (dst, &[&common[..], &target].concat())]).await;
+    async fn both(s: &mut Session) -> compare::Comparison {
+        compared(s, "soapdb_perm_src", "soapdb_perm_dst").await
+    }
+    let ids = |c: &compare::Comparison| c.differences.iter().map(|d| d.id.clone()).collect::<Vec<_>>();
+
+    let c = both(&mut s).await;
+    assert_eq!(ids(&c), ["table:[dbo].[supplier]", "module:[dbo].[v]", "module:[dbo].[p_get]"]);
+    let supplier = &c.differences[0];
+    assert!(supplier.target.contains("GRANT VIEW DEFINITION ON OBJECT::[dbo].[supplier] TO [bi];"), "{}", supplier.target);
+    assert!(supplier.source.contains("GRANT UPDATE ON OBJECT::[dbo].[supplier] ([name]) TO [ops];"), "{}", supplier.source);
+
+    let script = c.script(&ids(&c));
+    println!("{}", script.batches.join("\nGO\n"));
+    // Nothing but permissions differs on these two, so neither is altered.
+    assert!(!script.batches.iter().any(|b| b.contains("ALTER")), "{:?}", script.batches);
+    assert!(script.warnings.iter().any(|w| w.text.contains("[ghost]")), "{:?}", script.warnings);
+    let cancel = CancellationToken::new();
+    let failure = compare::apply(&mut s, dst, &script.batches, &cancel).await.unwrap();
+    assert!(failure.is_none(), "{failure:?}");
+
+    // What is left is the permission of a role the target doesn't have.
+    let c = both(&mut s).await;
+    assert_eq!(ids(&c), ["table:[dbo].[supplier]"]);
+    exec(&mut s, "USE soapdb_perm_dst; CREATE ROLE ghost; USE master").await;
+    let c = both(&mut s).await;
+    let script = c.script(&ids(&c));
+    assert_eq!(script.batches.len(), 2, "{:?}", script.batches);
+    assert!(compare::apply(&mut s, dst, &script.batches, &cancel).await.unwrap().is_none());
+    assert!(both(&mut s).await.differences.is_empty());
 }

@@ -404,6 +404,7 @@
       <button onclick={() => copy(qualified(n.object!))}>Copy qualified name</button>
     {:else if n.kind === 'profile' && p}
       <button onclick={() => openConsole(p.id, p.database)}>New console</button>
+      <button onclick={() => openCompare({ profile_id: p.id, database: p.database ?? '' })}>Compare schema…</button>
       <button onclick={() => refresh(n)}>{connected.has(p.id) ? 'Refresh' : 'Connect'}</button>
       {#if connected.has(p.id)}<button onclick={() => disconnect(p.id)}>Disconnect</button>{/if}
       <hr />

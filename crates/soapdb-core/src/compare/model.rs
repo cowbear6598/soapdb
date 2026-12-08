@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use crate::Result;
 use crate::meta::full_type;
 use crate::session::{Session, quote, text};
+use crate::{Error, Result};
 
 /// Names are matched without regard to case, as SQL Server's usual collations do:
 /// treating `Users` and `users` as two tables would script a drop and a create.
@@ -44,6 +44,18 @@ pub struct Snapshot {
     pub schemas: Vec<String>,
     pub tables: Vec<Table>,
     pub modules: Vec<Module>,
+    /// Users and roles: a permission can only go to one the database has.
+    pub principals: Vec<String>,
+}
+
+/// A permission on a table, view, procedure or function, or on one of its columns.
+#[derive(Debug, Clone, Default)]
+pub struct Permission {
+    /// `GRANT`, `DENY` or `GRANT_WITH_GRANT_OPTION`.
+    pub state: String,
+    pub permission: String,
+    pub grantee: String,
+    pub column: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -57,6 +69,7 @@ pub struct Table {
     pub checks: Vec<Check>,
     /// Functions its computed columns, checks and defaults call.
     pub deps: Vec<Name>,
+    pub permissions: Vec<Permission>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -168,6 +181,7 @@ pub struct Module {
     pub parent: Option<Name>,
     /// Objects it refers to, to create things in a workable order.
     pub deps: Vec<Name>,
+    pub permissions: Vec<Permission>,
 }
 
 fn flag(row: &tiberius::Row, i: usize) -> bool {
@@ -204,6 +218,17 @@ pub async fn read(session: &mut Session, database: &str) -> Result<Snapshot> {
         )
         .await?;
     let schemas = rows.iter().map(|r| text(r, 0)).collect();
+
+    // Without it the server hides objects the login has no rights on, and returns NULL for what defaults,
+    // checks, computed columns and modules say: all of that would compare as not being there.
+    // Asked after the first query on the database, so one that doesn't exist is reported as that.
+    let rows = session.query("SELECT CAST(HAS_PERMS_BY_NAME(@P1, 'DATABASE', 'VIEW DEFINITION') AS bit)", &[&database]).await?;
+    if !rows.first().is_some_and(|r| flag(r, 0)) {
+        return Err(Error::Invalid(format!(
+            "This login lacks VIEW DEFINITION in {database}, so a comparison would show differences that don't exist. \
+             Use a login that has it, or have it granted: GRANT VIEW DEFINITION TO [user];"
+        )));
+    }
 
     let rows = session
         .query(
@@ -400,6 +425,7 @@ pub async fn read(session: &mut Session, database: &str) -> Result<Snapshot> {
             quoted_identifier: r.get::<bool, _>(6).unwrap_or(true),
             parent: optional(r, 8).map(|name| Name::new(text(r, 7), name)),
             deps: Vec::new(),
+            permissions: Vec::new(),
         });
     }
 
@@ -424,5 +450,31 @@ pub async fn read(session: &mut Session, database: &str) -> Result<Snapshot> {
         }
     }
 
-    Ok(Snapshot { database: database.to_string(), schemas, tables, modules })
+    // State R is a column's exception to a grant on the whole object; it isn't a permission of its own.
+    let rows = session
+        .query(
+            &format!(
+                "SELECT p.major_id, p.state_desc, p.permission_name, pr.name, c.name
+                 FROM {db}.sys.database_permissions p
+                 JOIN {db}.sys.database_principals pr ON pr.principal_id = p.grantee_principal_id
+                 LEFT JOIN {db}.sys.columns c ON c.object_id = p.major_id AND c.column_id = p.minor_id AND p.minor_id > 0
+                 WHERE p.class = 1 AND p.state IN ('G', 'D', 'W')
+                 ORDER BY p.major_id, pr.name, p.permission_name"
+            ),
+            &[],
+        )
+        .await?;
+    for r in &rows {
+        let permission = Permission { state: text(r, 1), permission: text(r, 2), grantee: text(r, 3), column: optional(r, 4) };
+        if let Some(&t) = table_of.get(&id(r)) {
+            tables[t].permissions.push(permission);
+        } else if let Some(&m) = module_of.get(&id(r)) {
+            modules[m].permissions.push(permission);
+        }
+    }
+
+    let rows = session.query(&format!("SELECT name FROM {db}.sys.database_principals"), &[]).await?;
+    let principals = rows.iter().map(|r| text(r, 0)).collect();
+
+    Ok(Snapshot { database: database.to_string(), schemas, tables, modules, principals })
 }

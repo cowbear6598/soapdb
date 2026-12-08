@@ -1,5 +1,3 @@
-//! The script that makes the target match the source for the chosen differences.
-//!
 //! Tables are worked out as a move from the target as it is to the target as it
 //! should be: its own tables with the chosen ones replaced by the source's. Anything
 //! standing in the way of a column change (indexes, keys, checks, defaults, and
@@ -12,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use serde::Serialize;
 
 use super::ddl;
-use super::diff::{Change, Difference, Kind, same_column, same_default};
-use super::model::{Column, Module, ModuleKind, Name, Snapshot, Table, column_set, fold};
+use super::diff::{Change, Difference, Kind, same_column, same_default, same_definition};
+use super::model::{Column, Module, ModuleKind, Name, Permission, Snapshot, Table, column_set, fold};
 use crate::session::{literal, quote};
 
 /// What the script's first batch sets: indexed views, filtered indexes and computed
@@ -215,11 +213,10 @@ struct Plan {
     stays: BTreeSet<String>,
 }
 
-fn tables(source: &Snapshot, target: &Snapshot, chosen: &[&Difference], w: &mut Warnings) -> Tables {
+fn tables(source: &Snapshot, target: &Snapshot, chosen: &[&Difference], permissions: &mut Permissions, w: &mut Warnings) -> Tables {
     let from_source: HashMap<String, &Table> = source.tables.iter().map(|t| (t.name.key(), t)).collect();
     let current: BTreeMap<String, &Table> = target.tables.iter().map(|t| (t.name.key(), t)).collect();
 
-    // The target as it should end up.
     let mut desired: BTreeMap<String, Cow<Table>> = current.iter().map(|(k, &t)| (k.clone(), Cow::Borrowed(t))).collect();
     for d in chosen.iter().filter(|d| d.kind == Kind::Table) {
         let k = d.key();
@@ -244,7 +241,7 @@ fn tables(source: &Snapshot, target: &Snapshot, chosen: &[&Difference], w: &mut 
     for (k, &t) in &current {
         let Some(d) = desired.get(k) else {
             out.dropped.insert(k.clone());
-            out.drop_tables.push(format!("DROP TABLE {}", t.name.sql()));
+            out.drop_tables.push(ddl::drop_table(&t.name));
             w.danger(&t.name, "The table is dropped with all its data.".into());
             continue;
         };
@@ -307,6 +304,7 @@ fn tables(source: &Snapshot, target: &Snapshot, chosen: &[&Difference], w: &mut 
         // An existing table goes by the target's spelling of its name.
         let name = existing.map_or(&d.name, |t| &t.name);
         let stays = plans.get(k).map_or(&nothing, |p| &p.stays);
+        permissions.change(name, &d.permissions, existing.map_or(&[], |t| &t.permissions), w);
         if existing.is_none() {
             out.create_tables.push(ddl::create_table(d, false));
             out.created.push(d.name.clone());
@@ -374,10 +372,41 @@ impl Batches {
     }
 }
 
+/// Moves an object's permissions from what it `has` to what is `wanted`.
+struct Permissions {
+    /// The target's users and roles, folded.
+    principals: HashSet<String>,
+    revoke: Vec<String>,
+    grant: Vec<String>,
+}
+
+impl Permissions {
+    fn change(&mut self, name: &Name, wanted: &[Permission], has: &[Permission], w: &mut Warnings) {
+        let had = ddl::permissions(has, name);
+        let keeps = ddl::permissions(wanted, name);
+        self.revoke.extend(has.iter().filter(|p| !keeps.contains(&fold(&ddl::permission(p, name)))).map(|p| ddl::revoke(p, name)));
+        let mut missing: BTreeSet<&str> = BTreeSet::new();
+        for p in wanted.iter().filter(|p| !had.contains(&fold(&ddl::permission(p, name)))) {
+            match self.principals.contains(&fold(&p.grantee)) {
+                true => self.grant.push(ddl::permission(p, name)),
+                false => _ = missing.insert(&p.grantee),
+            }
+        }
+        for grantee in missing {
+            w.warn(
+                name,
+                format!("{} isn't a user or role in the target, so its permissions can't be given. Not scripted.", quote(grantee)),
+            );
+        }
+    }
+}
+
 pub fn script(source: &Snapshot, target: &Snapshot, differences: &[Difference], selected: &HashSet<String>) -> Script {
     let chosen: Vec<&Difference> = differences.iter().filter(|d| selected.contains(&d.id)).collect();
     let mut w = Warnings(Vec::new());
-    let t = tables(source, target, &chosen, &mut w);
+    let mut permissions =
+        Permissions { principals: target.principals.iter().map(|p| fold(p)).collect(), revoke: Vec::new(), grant: Vec::new() };
+    let t = tables(source, target, &chosen, &mut permissions, &mut w);
 
     let from_source: HashMap<String, &Module> = source.modules.iter().map(|m| (m.name.key(), m)).collect();
     let current: HashMap<String, &Module> = target.modules.iter().map(|m| (m.name.key(), m)).collect();
@@ -395,19 +424,26 @@ pub fn script(source: &Snapshot, target: &Snapshot, differences: &[Difference], 
         let Some(s) = s else { continue };
         // A scalar function can't be altered into a table one, nor a view into a procedure.
         let alter = old.is_some_and(|o| o.type_code == s.type_code);
-        let Some(sql) =
-            s.definition.as_deref().and_then(|def| ddl::with_verb(ddl::normalize(def).as_str(), if alter { "ALTER" } else { "CREATE" }))
-        else {
-            w.warn(&s.name, "The source definition is encrypted or doesn't start with CREATE. Not scripted.".into());
-            continue;
-        };
-        writes.insert(k, sql);
-        match alter {
-            true => alters.push(s),
-            false => {
-                drops.extend(old);
-                creates.push(s);
+        // A module that differs only in its permissions is left alone.
+        if !old.is_some_and(|o| same_definition(s, o)) {
+            let verb = if alter { "ALTER" } else { "CREATE" };
+            let Some(sql) = s.definition.as_deref().and_then(|def| ddl::with_verb(ddl::normalize(def).as_str(), verb)) else {
+                w.warn(&s.name, "The source definition is encrypted or doesn't start with CREATE. Not scripted.".into());
+                continue;
+            };
+            writes.insert(k, sql);
+            match alter {
+                true => alters.push(s),
+                false => {
+                    drops.extend(old);
+                    creates.push(s);
+                }
             }
+        }
+        // ALTER keeps the permissions; a module that is dropped and created starts with none.
+        match old.filter(|_| alter) {
+            Some(o) => permissions.change(&o.name, &s.permissions, &o.permissions, &mut w),
+            None => permissions.change(&s.name, &s.permissions, &[], &mut w),
         }
     }
 
@@ -464,8 +500,10 @@ pub fn script(source: &Snapshot, target: &Snapshot, differences: &[Difference], 
     for m in write_late {
         b.module(m, &writes[&m.name.key()]);
     }
+    b.list.extend(permissions.revoke);
+    b.list.extend(permissions.grant);
     for d in chosen.iter().filter(|d| d.kind == Kind::Schema && d.change == Change::Remove) {
-        b.list.push(format!("DROP SCHEMA {}", quote(&d.schema)));
+        b.list.push(ddl::drop_schema(&d.schema));
     }
 
     // Only the settings: nothing to do.

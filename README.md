@@ -19,9 +19,9 @@ Tauri 2 + Rust ([tiberius](https://crates.io/crates/tiberius)) + Svelte 5 + Code
 
 - **Schema compare**: pick a source and a target database (on any two connections) and see what differs:
   tables with their columns, keys, indexes, constraints and defaults, views, functions, procedures and triggers,
-  each as a side-by-side DDL diff. Tick what to bring over, preview the script that updates the target, then
+  and the permissions granted or denied on each, as a side-by-side DDL diff. Tick what to bring over, preview the script that updates the target, then
   run it: it asks twice, names what loses data, and runs as one transaction, so a failure changes nothing.
-  Not compared: users and permissions, user-defined types, sequences, synonyms, columnstore / XML / spatial
+  Both logins need VIEW DEFINITION. Not compared: users, roles and permissions on anything but an object (a grant to a user the target lacks is left out, and it says so), user-defined types, sequences, synonyms, columnstore / XML / spatial
   indexes, and table data. Not scripted (it says so): changes to IDENTITY, which need the table rebuilt.
 
 ## Develop
