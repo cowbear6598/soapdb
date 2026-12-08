@@ -5,6 +5,7 @@
   import { MSSQL, sql } from '@codemirror/lang-sql'
   import type { CompletionSchema } from './api'
   import { sqlLook } from './cm'
+  import { codeMirrorKey, KEYS } from './keys'
 
   interface Props {
     value?: string
@@ -68,8 +69,8 @@
         extensions: [
           Prec.highest(
             keymap.of([
-              { key: 'Mod-Enter', run: () => (onrun?.(false), true) },
-              { key: 'Shift-Mod-Enter', run: () => (onrun?.(true), true) },
+              { key: codeMirrorKey(KEYS.run), run: () => (onrun?.(false), true) },
+              { key: codeMirrorKey(KEYS.runAll), run: () => (onrun?.(true), true) },
             ]),
           ),
           sqlLook,

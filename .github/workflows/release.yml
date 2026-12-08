@@ -1,0 +1,130 @@
+# Every push to main releases the version in src-tauri/Cargo.toml, unless that
+# version is already published: bump the version to ship a new release.
+# Builds aren't code-signed: macOS Gatekeeper and Windows SmartScreen will warn on first install.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Third-party actions are pinned to a commit, because a moved tag would run with the signing key.
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      released: ${{ steps.v.outputs.released }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # A leftover draft from a failed run doesn't count; only a published release does.
+          draft=$(gh release view "v$version" --json isDraft -q .isDraft 2>/dev/null || echo missing)
+          released=$([ "$draft" = false ] && echo true || echo false)
+          echo "released=$released" >> "$GITHUB_OUTPUT"
+          echo "v$version published already: $released"
+
+  # Once, not per platform: the tests are all in soapdb-core, which needs none of the system libraries Tauri does.
+  test:
+    needs: version
+    if: needs.version.outputs.released == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo test -p soapdb-core
+
+  build:
+    needs: [version, test]
+    permissions:
+      contents: write
+    if: needs.version.outputs.released == 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target aarch64-apple-darwin
+          - platform: macos-latest
+            args: --target x86_64-apple-darwin
+          - platform: windows-latest
+            args: ''
+          # The oldest supported Ubuntu, so the AppImage runs on distros with an older glibc.
+          - platform: ubuntu-22.04
+            args: ''
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      # The TLS crypto library (aws-lc) needs an assembler on Windows.
+      - if: matrix.platform == 'windows-latest'
+        uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1
+
+      # WebView (webkit2gtk), tray, and D-Bus headers that Tauri links against on Linux.
+      - if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev patchelf
+
+      - run: pnpm install --frozen-lockfile
+
+      # Uploads into a draft; the publish job makes it public once every platform built.
+      # Also signs the update bundles and merges each platform into latest.json,
+      # which installed apps poll (see plugins.updater in tauri.conf.json).
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tauriScript: pnpm tauri
+          args: ${{ matrix.args }}
+          tagName: v${{ needs.version.outputs.version }}
+          releaseName: soapdb v${{ needs.version.outputs.version }}
+          releaseDraft: true
+          prerelease: false
+
+  publish:
+    needs: [version, build]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: gh release edit "v$VERSION" -R "$REPO" --draft=false --latest

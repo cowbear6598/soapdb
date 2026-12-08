@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { Cell } from './api'
+  import { KEYS, pressed } from './keys'
 
   export interface GridColumn {
     name: string
@@ -200,7 +201,6 @@
     await navigator.clipboard.writeText(text)
   }
 
-  /** Writes one value into every cell of the selection that can be edited. */
   export function fill(v: Cell) {
     for (let r = range.r0; r <= range.r1; r++)
       for (let c = range.c0; c <= range.c1; c++) if (canEdit(r, c) && v !== rows[r].cells[c]) onedit?.(r, c, v)
@@ -235,7 +235,7 @@
     head = { r: r1, c: c1 }
   }
 
-  /** For the context menu. ⌘V arrives as a paste event instead, which needs no clipboard permission. */
+  /** For the context menu. ⌘V / Ctrl+V arrives as a paste event instead, which needs no clipboard permission. */
   export async function paste() {
     pasteText(await navigator.clipboard.readText())
   }
@@ -285,7 +285,7 @@
     } else if (mod && e.key === 'c') {
       e.preventDefault()
       copy()
-    } else if (mod && e.key === 'Backspace' && editable) {
+    } else if (pressed(e, KEYS.deleteRows) && editable) {
       e.preventDefault()
       ondeleterows?.(selectedRows())
     } else if (e.key === 'Enter' && e.shiftKey) {
@@ -295,7 +295,6 @@
       e.preventDefault()
       startEdit(head.r, head.c)
     } else if (e.key.length === 1 && !mod && !e.altKey && canEdit(head.r, head.c)) {
-      // Typing over a cell starts editing it, like a spreadsheet.
       e.preventDefault()
       anchor = head
       startEdit(head.r, head.c, e.key)

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Modal from './Modal.svelte'
   import type { Cell } from './api'
+  import { hotkey, KEYS, pressed } from './keys'
 
   interface Props {
     title: string
@@ -17,7 +18,7 @@
   // svelte-ignore state_referenced_locally
   let isNull = $state(value === null)
 
-  // JSON is easier to read pretty-printed; offered when the value parses.
+  // JSON is easier to read pretty-printed; offered when the value is a JSON object or array.
   const json = $derived.by(() => {
     try {
       const v = JSON.parse(text)
@@ -28,7 +29,7 @@
   })
 
   function keydown(e: KeyboardEvent) {
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && editable) save()
+    if (pressed(e, KEYS.submit) && editable) save()
   }
 
   function save() {
@@ -61,7 +62,7 @@
       {#if editable}
         <button class="ghost" onclick={() => ((isNull = true), (text = ''))}>Set NULL</button>
         <button class="ghost" onclick={onclose}>Cancel</button>
-        <button class="primary" onclick={save}>Apply <kbd>⌘⏎</kbd></button>
+        <button class="primary" onclick={save}>Apply <kbd>{hotkey(KEYS.submit)}</kbd></button>
       {:else}
         <button class="primary" onclick={onclose}>Close</button>
       {/if}

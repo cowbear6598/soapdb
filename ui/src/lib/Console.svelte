@@ -5,6 +5,7 @@
   import DatabaseSelect from './DatabaseSelect.svelte'
   import Grid, { type GridColumn, type GridRow } from './Grid.svelte'
   import Icon from './Icon.svelte'
+  import { hotkey, KEYS } from './keys'
   import Resizer from './Resizer.svelte'
   import SqlEditor from './SqlEditor.svelte'
   import ValueModal from './ValueModal.svelte'
@@ -169,8 +170,8 @@
     {#if running}
       <button class="ghost stop" title="Cancel" onclick={() => api.cancel(tab.id)}><Icon name="stop" /></button>
     {:else}
-      <button class="ghost run" title="Run statement at caret or selection (⌘⏎)" onclick={() => run(false)}><Icon name="play" /></button>
-      <button class="ghost run" title="Run whole script (⇧⌘⏎)" onclick={() => run(true)}><Icon name="play-all" /></button>
+      <button class="ghost run" title={`Run statement at caret or selection (${hotkey(KEYS.run)})`} onclick={() => run(false)}><Icon name="play" /></button>
+      <button class="ghost run" title={`Run whole script (${hotkey(KEYS.runAll)})`} onclick={() => run(true)}><Icon name="play-all" /></button>
     {/if}
     <span class="sep"></span>
     <span class="conn" style:--c={profile?.color ?? 'var(--muted)'}>{profile?.name ?? 'missing connection'}</span>
@@ -220,8 +221,8 @@
             </div>
           {:else}
             <div class="hint muted">
-              <div><kbd>⌘⏎</kbd> runs the statement at the caret (or the selection)</div>
-              <div><kbd>⇧⌘⏎</kbd> runs the whole script, batch by batch at each <code>GO</code></div>
+              <div><kbd>{hotkey(KEYS.run)}</kbd> runs the statement at the caret (or the selection)</div>
+              <div><kbd>{hotkey(KEYS.runAll)}</kbd> runs the whole script, batch by batch at each <code>GO</code></div>
             </div>
           {/each}
         </div>
@@ -280,7 +281,6 @@
   .limit { flex-direction: row; align-items: center; gap: 6px; }
   .limit input { width: 76px; padding: 3px 6px; }
   .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1s infinite; margin-right: 4px; }
-  @keyframes pulse { 50% { opacity: 0.3; } }
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .editor { position: relative; flex-shrink: 0; min-height: 80px; border-bottom: 1px solid var(--border); }
   .results { flex: 1; min-height: 0; display: flex; flex-direction: column; }

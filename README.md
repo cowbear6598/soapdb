@@ -24,6 +24,17 @@ Tauri 2 + Rust ([tiberius](https://crates.io/crates/tiberius)) + Svelte 5 + Code
   Both logins need VIEW DEFINITION. Not compared: users, roles and permissions on anything but an object (a grant to a user the target lacks is left out, and it says so), user-defined types, sequences, synonyms, columnstore / XML / spatial
   indexes, and table data. Not scripted (it says so): changes to IDENTITY, which need the table rebuilt.
 
+## Updates and releases
+
+The app asks GitHub every minute whether a newer release exists and offers to install it; the sidebar footer shows the
+running version and a button that checks on demand (dev builds don't check).
+
+Every push to `main` runs `.github/workflows/release.yml`, which builds macOS (Apple silicon and Intel), Windows and
+Linux bundles and publishes them as release `v<version>`, taking the version from `src-tauri/Cargo.toml`. A version
+that is already published is skipped, so **bump the version to ship an update**. Update bundles are signed with the
+key in the `TAURI_SIGNING_PRIVATE_KEY` repository secret (its public half is `plugins.updater.pubkey` in
+`tauri.conf.json`); installed apps reject updates signed with any other key.
+
 ## Develop
 
 ```sh

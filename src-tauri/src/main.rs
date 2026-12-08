@@ -11,6 +11,8 @@ mod state;
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let file = app.path().app_data_dir()?.join("connections.json");
             app.manage(state::AppState::new(ProfileStore::new(file)));

@@ -6,6 +6,7 @@
   import ContextMenu from './ContextMenu.svelte'
   import Grid, { type GridCell, type GridColumn, type GridRow } from './Grid.svelte'
   import Icon from './Icon.svelte'
+  import { hotkey, KEYS, pressed } from './keys'
   import Modal from './Modal.svelte'
   import ValueModal from './ValueModal.svelte'
   import { openConsole, type TableTab } from './tabs.svelte'
@@ -232,7 +233,7 @@
   }
 
   function keydown(e: KeyboardEvent) {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    if (pressed(e, KEYS.submit)) {
       e.preventDefault()
       submit()
     }
@@ -280,10 +281,10 @@
     </select>
     <span class="sep"></span>
     <button class="ghost" title="Add row" onclick={addRow} disabled={!info.length}><Icon name="plus" /></button>
-    <button class="ghost" title="Delete selected rows (⌘⌫)" onclick={() => deleteRows(selectedRows())} disabled={!rows.length}><Icon name="minus" /></button>
+    <button class="ghost" title={`Delete selected rows (${hotkey(KEYS.deleteRows)})`} onclick={() => deleteRows(selectedRows())} disabled={!rows.length}><Icon name="minus" /></button>
     <button class="ghost" title="Revert all changes" onclick={clearChanges} disabled={!pending}><Icon name="undo" /></button>
     <button class="ghost" title="Preview the SQL Submit will run" onclick={showPreview} disabled={!pending}><Icon name="eye" /></button>
-    <button class="primary submit" title="Submit changes (⌘⏎)" onclick={submit} disabled={!pending || submitting}>
+    <button class="primary submit" title={`Submit changes (${hotkey(KEYS.submit)})`} onclick={submit} disabled={!pending || submitting}>
       Submit{#if pending}&nbsp;({pending}){/if}
     </button>
     <span class="grow"></span>

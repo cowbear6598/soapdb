@@ -75,7 +75,7 @@ impl Slots {
 pub struct AppState {
     pub store: ProfileStore,
     pub keychain: Arc<Keychain>,
-    /// Passwords typed in this run, for connections that don't save theirs.
+    /// Passwords known in this run: typed ones, and saved ones so the keychain is read once.
     passwords: Mutex<HashMap<String, String>>,
     slots: Mutex<Slots>,
 }
