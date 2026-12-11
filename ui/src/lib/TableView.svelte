@@ -171,8 +171,8 @@
     else delete edits[r]
   }
 
-  function addRow() {
-    inserted.push({ cells: info.map(() => undefined) })
+  function addRows(count = 1) {
+    inserted.push(...Array.from({ length: count }, () => ({ cells: info.map(() => undefined) })))
     queueMicrotask(() => grid?.focus())
   }
 
@@ -280,7 +280,7 @@
       {#each [100, 500, 1000, 5000] as n (n)}<option value={String(n)}>{n} rows</option>{/each}
     </select>
     <span class="sep"></span>
-    <button class="ghost" title="Add row" onclick={addRow} disabled={!info.length}><Icon name="plus" /></button>
+    <button class="ghost" title="Add row" onclick={() => addRows()} disabled={!info.length}><Icon name="plus" /></button>
     <button class="ghost" title={`Delete selected rows (${hotkey(KEYS.deleteRows)})`} onclick={() => deleteRows(selectedRows())} disabled={!rows.length}><Icon name="minus" /></button>
     <button class="ghost" title="Revert all changes" onclick={clearChanges} disabled={!pending}><Icon name="undo" /></button>
     <button class="ghost" title="Preview the SQL Submit will run" onclick={showPreview} disabled={!pending}><Icon name="eye" /></button>
@@ -323,6 +323,7 @@
       onsort={sortBy}
       onedit={edit}
       ondeleterows={deleteRows}
+      onaddrows={addRows}
       oncontext={(e) => (menu = { x: e.clientX, y: e.clientY })}
       onopenvalue={(r, c) => (viewer = { r, c })}
     />
@@ -342,7 +343,7 @@
     >
     <hr />
     <button onclick={() => grid?.fill(null)}>Set NULL</button>
-    <button onclick={addRow}>Add row</button>
+    <button onclick={() => addRows()}>Add row</button>
     <button onclick={() => deleteRows(selectedRows())}>Delete rows</button>
     <button onclick={() => revertRows(selectedRows())}>Revert selected</button>
   </ContextMenu>

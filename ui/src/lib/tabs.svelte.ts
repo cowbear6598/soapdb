@@ -1,5 +1,3 @@
-// Tabs are kept in localStorage so they come back after a restart;
-// each console's text is stored under `console:<id>`.
 import { api, type CompletionSchema, type Endpoint, type TableRef } from './api'
 import { uid } from './ui.svelte'
 
@@ -51,7 +49,6 @@ export function restore() {
   }
   const active = localStorage.getItem('activeTab')
   tabs.active = list.some((t) => t.id === active) ? active : (list[0]?.id ?? null)
-  // From here on, whatever changes in a tab is saved.
   $effect.root(() => {
     $effect(() => {
       localStorage.setItem('tabs', JSON.stringify(tabs.list))
@@ -73,6 +70,10 @@ export const takePending = (id: string) => {
 
 export function activate(id: string) {
   tabs.active = id
+}
+
+export function moveTab(from: number, to: number) {
+  tabs.list.splice(to, 0, ...tabs.list.splice(from, 1))
 }
 
 export async function openConsole(profileId: string, database: string | null, text?: string) {

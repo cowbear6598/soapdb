@@ -44,6 +44,7 @@
     onedit?: (row: number, col: number, value: Cell) => void
     oncontext?: (e: MouseEvent, row: number, col: number) => void
     ondeleterows?: (rows: number[]) => void
+    onaddrows?: (count: number) => void
     onopenvalue?: (row: number, col: number) => void
   }
   let {
@@ -56,6 +57,7 @@
     onedit,
     oncontext,
     ondeleterows,
+    onaddrows,
     onopenvalue,
   }: Props = $props()
 
@@ -70,7 +72,6 @@
   let editing = $state<{ r: number; c: number; value: string } | null>(null)
   let editInput = $state<HTMLInputElement>()
 
-  // New result or table: fresh column widths, selection back to the top-left.
   let lastColumns: GridColumn[] | null = null
   $effect.pre(() => {
     if (columns === lastColumns) return
@@ -143,8 +144,8 @@
     else if (right > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = right - scroller.clientWidth
   }
 
-  function canEdit(r: number, c: number) {
-    return editable && !columns[c]?.readonly && rows[r] && rows[r].status !== 'deleted'
+  function canEdit(r: number, c: number, from = rows) {
+    return editable && !columns[c]?.readonly && from[r] && from[r].status !== 'deleted'
   }
 
   function startEdit(r: number, c: number, initial?: string) {
@@ -208,7 +209,8 @@
 
   /**
    * Writes clipboard text into the cells, from the top-left of the selection.
-   * A single copied value fills the whole selection.
+   * A single copied value fills the whole selection. Rows pasted onto a new row
+   * that don't fit get new rows of their own.
    */
   export function pasteText(text: string) {
     if (!editable || editing || !rows.length) return
@@ -223,13 +225,17 @@
     const [first] = block[0]
     if (block.length === 1 && block[0].length === 1 && first !== undefined) return fill(first)
     const width = block.reduce((w, line) => Math.max(w, line.length), 0)
+    const missing = range.r0 + block.length - rows.length
+    if (missing > 0 && rows[range.r0].status === 'new') onaddrows?.(missing)
     const r1 = Math.min(rows.length - 1, range.r0 + block.length - 1)
     const c1 = Math.min(columns.length - 1, range.c0 + width - 1)
     const { r0, c0 } = range
+    // Read once: each edit of a loaded row makes the owner rebuild `rows`.
+    const before = rows
     for (let r = r0; r <= r1; r++)
       for (let c = c0; c <= c1; c++) {
         const v = block[r - r0][c - c0]
-        if (v !== undefined && canEdit(r, c) && v !== rows[r].cells[c]) onedit?.(r, c, v)
+        if (v !== undefined && canEdit(r, c, before) && v !== before[r].cells[c]) onedit?.(r, c, v)
       }
     anchor = { r: r0, c: c0 }
     head = { r: r1, c: c1 }

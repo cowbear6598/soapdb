@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 
+use futures_util::future::join_all;
+use serde::Serialize;
 use soapdb_core::compare::Comparison;
 use soapdb_core::meta::{self, ColumnInfo, TableRef};
 use soapdb_core::session::CANNOT_OPEN_DATABASE;
@@ -13,6 +15,17 @@ use soapdb_core::{CancellationToken, Error, Profile, ProfileStore, Result, Sessi
 use tokio::sync::{Mutex as AsyncMutex, MutexGuard};
 
 use crate::secrets::Keychain;
+
+/// The latest news of a connection's sessions; the UI is told `None` once it has none left.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Link {
+    Connected,
+    /// A session found its connection dead.
+    Lost,
+}
+
+type Notify = Box<dyn Fn(&str, Option<Link>) + Send + Sync>;
 
 pub struct Slot {
     profile_id: String,
@@ -67,8 +80,12 @@ struct Slots {
 }
 
 impl Slots {
+    fn all(&self) -> impl Iterator<Item = &Arc<Slot>> {
+        self.tabs.values().chain(self.explorers.values())
+    }
+
     fn of_profile(&self, profile_id: &str) -> Vec<Arc<Slot>> {
-        self.tabs.values().chain(self.explorers.values()).filter(|s| s.profile_id == profile_id).cloned().collect()
+        self.all().filter(|s| s.profile_id == profile_id).cloned().collect()
     }
 }
 
@@ -78,11 +95,12 @@ pub struct AppState {
     /// Passwords known in this run: typed ones, and saved ones so the keychain is read once.
     passwords: Mutex<HashMap<String, String>>,
     slots: Mutex<Slots>,
+    notify: Notify,
 }
 
 impl AppState {
-    pub fn new(store: ProfileStore) -> Self {
-        Self { store, keychain: Arc::default(), passwords: Mutex::default(), slots: Mutex::default() }
+    pub fn new(store: ProfileStore, notify: impl Fn(&str, Option<Link>) + Send + Sync + 'static) -> Self {
+        Self { store, keychain: Arc::default(), passwords: Mutex::default(), slots: Mutex::default(), notify: Box::new(notify) }
     }
 
     pub fn remember_password(&self, profile_id: &str, password: String) {
@@ -131,6 +149,16 @@ impl AppState {
         let slot = self.slots.lock().unwrap().tabs.remove(session_id);
         if let Some(slot) = slot {
             slot.shutdown().await;
+            self.settle(&slot.profile_id);
+        }
+    }
+
+    /// Reports the connection closed once none of its slots holds a session.
+    fn settle(&self, profile_id: &str) {
+        let slots = self.slots.lock().unwrap().of_profile(profile_id);
+        // A slot that is locked is in use, so it has one.
+        if !slots.iter().any(|s| s.conn.try_lock().map_or(true, |conn| conn.is_some())) {
+            (self.notify)(profile_id, None);
         }
     }
 
@@ -140,6 +168,25 @@ impl AppState {
         for slot in slots {
             slot.shutdown().await;
         }
+        self.settle(profile_id);
+    }
+
+    /// Checks the connections nothing is using, so one that died (the network went
+    /// away, the server restarted) is reported without waiting for its next query.
+    pub async fn ping(&self) {
+        let slots: Vec<_> = self.slots.lock().unwrap().all().cloned().collect();
+        join_all(slots.iter().map(async |slot| {
+            if let Some(mut session) = self.idle(slot).filter(|s| !s.is_broken()) {
+                session.ping().await;
+            }
+        }))
+        .await;
+    }
+
+    /// The slot's session, when it has one that nothing is using.
+    fn idle<'a>(&'a self, slot: &'a Slot) -> Option<Locked<'a>> {
+        let guard = slot.conn.try_lock().ok().filter(|conn| conn.is_some())?;
+        Some(Locked { guard, slot, notify: &self.notify })
     }
 
     pub async fn forget_profile(&self, profile_id: &str) {
@@ -152,7 +199,7 @@ impl AppState {
     }
 
     /// Locks the slot's session, connecting (again) first if it has none or it broke.
-    pub async fn lock<'a>(&self, slot: &'a Slot) -> Result<Locked<'a>> {
+    pub async fn lock<'a>(&'a self, slot: &'a Slot) -> Result<Locked<'a>> {
         let mut guard = slot.conn.lock().await;
         if let Some(old) = guard.take_if(|s| s.is_broken()) {
             old.close().await;
@@ -169,14 +216,25 @@ impl AppState {
                 r => r?,
             };
             *guard = Some(session);
+            (self.notify)(&slot.profile_id, Some(Link::Connected));
         }
-        Ok(Locked { guard, slot })
+        Ok(Locked { guard, slot, notify: &self.notify })
     }
 }
 
 pub struct Locked<'a> {
     guard: MutexGuard<'a, Option<Session>>,
     slot: &'a Slot,
+    notify: &'a Notify,
+}
+
+impl Drop for Locked<'_> {
+    /// Whatever was just done may have been what found the connection dead.
+    fn drop(&mut self) {
+        if self.guard.as_ref().is_some_and(Session::is_broken) {
+            (self.notify)(&self.slot.profile_id, Some(Link::Lost));
+        }
+    }
 }
 
 impl Locked<'_> {

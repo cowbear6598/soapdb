@@ -1,5 +1,6 @@
 // Keep in sync with src-tauri/src/commands.rs and crates/soapdb-core.
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 
 export type Encryption = 'on' | 'required' | 'off' | 'not_supported'
 
@@ -168,6 +169,12 @@ export interface SyncFailure {
   message: string
   rolled_back: boolean
 }
+
+export type Link = 'connected' | 'lost'
+
+/** `link` is null once the connection has no session left. */
+export const onConnection = (fn: (profileId: string, link: Link | null) => void) =>
+  listen<[string, Link | null]>('connection', (e) => fn(...e.payload))
 
 const PASSWORD_REQUIRED = 'PASSWORD_REQUIRED:'
 

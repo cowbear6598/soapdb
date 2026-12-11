@@ -45,9 +45,10 @@
 </script>
 
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import { confirm } from '@tauri-apps/plugin-dialog'
-  import { api, qualified, quote, type Profile } from './api'
+  import { api, onConnection, qualified, quote, type Link, type Profile } from './api'
   import ContextMenu from './ContextMenu.svelte'
   import Icon from './Icon.svelte'
   import { closeProfileTabs, forgetCompletions, openCompare, openConsole, openTable } from './tabs.svelte'
@@ -67,7 +68,20 @@
   const roots = $derived<TNode[]>(
     ui.profiles.map((p) => ({ key: `p:${p.id}`, kind: 'profile', label: p.name, detail: p.host, profileId: p.id })),
   )
-  const connected = $derived(new Set(ui.profiles.filter((p) => children[`p:${p.id}`]).map((p) => p.id)))
+  /** By connection id, as the backend last reported it; absent while it has no session. */
+  let links = $state<Record<string, Link>>({})
+
+  onMount(() => {
+    const stop = onConnection((id, link) => {
+      if (link) return void (links[id] = link)
+      delete links[id]
+      const key = `p:${id}`
+      dropBelow(key)
+      expanded.delete(key)
+      forgetCompletions(id)
+    })
+    return () => void stop.then((f) => f())
+  })
 
   interface Row {
     node: TNode
@@ -222,14 +236,6 @@
     load(target)
   }
 
-  async function disconnect(profileId: string) {
-    await attempt(() => api.disconnect(profileId))
-    const key = `p:${profileId}`
-    dropBelow(key)
-    expanded.delete(key)
-    forgetCompletions(profileId)
-  }
-
   async function remove(p: Profile) {
     if (!(await confirm(`Delete the connection “${p.name}”? Its saved password and open tabs are removed too.`, { title: 'soapdb', kind: 'warning' })))
       return
@@ -370,7 +376,10 @@
           <Icon name={node.pk ? 'key' : ICONS[node.kind]} size={14} />
         </span>
         <span class="label">{node.label}</span>
-        {#if node.kind === 'profile' && connected.has(node.profileId)}<span class="live" title="Connected"></span>{/if}
+        {#if node.kind === 'profile' && links[node.profileId]}
+          {@const lost = links[node.profileId] === 'lost'}
+          <span class="live" class:lost title={lost ? 'Connection lost' : 'Connected'}></span>
+        {/if}
         {#if node.detail}<span class="detail">{node.detail}</span>{/if}
       </div>
       {#if errors[node.key] && expanded.has(node.key)}
@@ -405,8 +414,8 @@
     {:else if n.kind === 'profile' && p}
       <button onclick={() => openConsole(p.id, p.database)}>New console</button>
       <button onclick={() => openCompare({ profile_id: p.id, database: p.database ?? '' })}>Compare schema…</button>
-      <button onclick={() => refresh(n)}>{connected.has(p.id) ? 'Refresh' : 'Connect'}</button>
-      {#if connected.has(p.id)}<button onclick={() => disconnect(p.id)}>Disconnect</button>{/if}
+      <button onclick={() => refresh(n)}>{links[p.id] ? 'Refresh' : 'Connect'}</button>
+      {#if links[p.id]}<button onclick={() => attempt(() => api.disconnect(p.id))}>Disconnect</button>{/if}
       <hr />
       <button onclick={() => onedit(p)}>Edit connection…</button>
       <button onclick={() => duplicate(p)}>Duplicate</button>
@@ -451,6 +460,7 @@
   .k-profile .label { font-weight: 600; }
   .detail { color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; margin-left: 4px; }
   .live { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+  .live.lost { background: var(--red); }
   .error { color: var(--red); font-size: 11.5px; padding: 2px 8px 4px; white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text; }
   .empty { padding: 24px 16px; text-align: center; display: flex; flex-direction: column; gap: 8px; align-items: center; }
 </style>

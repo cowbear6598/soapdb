@@ -19,7 +19,6 @@ pub type Conn = Client<Compat<TcpStream>>;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// SQL Server error codes the app reacts to.
 pub const LOGIN_FAILED: u32 = 18456;
 pub const CANNOT_OPEN_DATABASE: u32 = 4060;
 
@@ -151,6 +150,13 @@ impl Session {
             self.broken |= e.is_fatal();
         }
         (out, err)
+    }
+
+    /// Whether the server still answers. A session that doesn't is broken from here on.
+    pub async fn ping(&mut self) -> bool {
+        let alive = self.in_sync().await;
+        self.broken |= !alive;
+        alive
     }
 
     async fn in_sync(&mut self) -> bool {

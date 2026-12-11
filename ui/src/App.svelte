@@ -11,7 +11,7 @@
   import Prompt from './lib/Prompt.svelte'
   import Resizer from './lib/Resizer.svelte'
   import TableView from './lib/TableView.svelte'
-  import { activate, closeTab, profilesOf, restore, tabs, titleOf, type Tab } from './lib/tabs.svelte'
+  import { activate, closeTab, moveTab, profilesOf, restore, tabs, titleOf, type Tab } from './lib/tabs.svelte'
   import { endpointLabel, notify, profileById, ui } from './lib/ui.svelte'
   import UpdateDialog from './lib/UpdateDialog.svelte'
   import { checkForUpdate, startUpdater, updater, version } from './lib/updater.svelte'
@@ -24,6 +24,9 @@
   $effect(() => {
     if (tabs.active) seen.add(tabs.active)
   })
+
+  // Views keep an order of their own: moving one in the DOM would lose its scroll positions.
+  const views = $derived(tabs.list.toSorted((a, b) => (a.id < b.id ? -1 : 1)))
 
   onMount(startUpdater)
 
@@ -72,6 +75,36 @@
     }
   }
 
+  let tabbar = $state<HTMLDivElement>()
+  let dragging = $state<string | null>(null)
+
+  // Listens on the window, not with pointer capture: a tab loses its capture when a swap moves it in the DOM.
+  function dragTab(e: PointerEvent, id: string) {
+    if (e.button !== 0 || (e.target as Element).closest('.close')) return
+    const startX = e.clientX
+    const middle = (el: Element) => {
+      const r = el.getBoundingClientRect()
+      return r.left + r.width / 2
+    }
+    const move = (m: PointerEvent) => {
+      if (!dragging && Math.abs(m.clientX - startX) < 5) return
+      const i = tabs.list.findIndex((t) => t.id === id)
+      if (i === -1 || !tabbar) return
+      dragging = id
+      const els = tabbar.children
+      if (i > 0 && m.clientX < middle(els[i - 1])) moveTab(i, i - 1)
+      else if (i < els.length - 1 && m.clientX > middle(els[i + 1])) moveTab(i, i + 1)
+    }
+    const done = new AbortController()
+    const end = () => {
+      dragging = null
+      done.abort()
+    }
+    addEventListener('pointermove', move, done)
+    addEventListener('pointerup', end, done)
+    addEventListener('pointercancel', end, done)
+  }
+
   function middleClose(e: MouseEvent, id: string) {
     if (e.button === 1) {
       e.preventDefault()
@@ -102,30 +135,33 @@
 
   <main>
     {#if tabs.list.length}
-      <div class="tabbar">
+      <div class="tabbar" bind:this={tabbar}>
         {#each tabs.list as t (t.id)}
           {@const p = profileById(profilesOf(t)[0])}
           <div
             class="tab"
             class:active={tabs.active === t.id}
+            class:dragging={dragging === t.id}
             style:--c={p?.color ?? 'transparent'}
             role="tab"
             tabindex="0"
             aria-selected={tabs.active === t.id}
             title={hint(t)}
             onclick={() => activate(t.id)}
+            onpointerdown={(e) => dragTab(e, t.id)}
             onauxclick={(e) => middleClose(e, t.id)}
             onkeydown={(e) => e.key === 'Enter' && activate(t.id)}
           >
             <Icon name={t.kind} size={14} />
             <span class="tname">{titleOf(t)}</span>
+            {#if t.kind !== 'compare' && p}<span class="tconn">({p.name})</span>{/if}
             {#if t.kind === 'console' && t.database}<span class="tdb">{t.database}</span>{/if}
             <button class="ghost close" title="Close" onclick={(e) => (e.stopPropagation(), closeTab(t.id))}><Icon name="x" size={13} /></button>
           </div>
         {/each}
       </div>
       <div class="views">
-        {#each tabs.list as t (t.id)}
+        {#each views as t (t.id)}
           <div class="view" class:hidden={tabs.active !== t.id}>
             {#if !seen.has(t.id)}
               <!-- Restored tabs mount when first opened, so startup doesn't connect and query for each. -->
@@ -213,6 +249,8 @@
   .tab:hover { color: var(--text); }
   .tab.active { color: var(--text); background: var(--bg); box-shadow: inset 0 2px 0 var(--c), inset 0 -2px 0 var(--accent); }
   .tname { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .tab.dragging { background: var(--hover); cursor: grabbing; }
+  .tconn { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
   .tdb { font-size: 11px; color: var(--faint); }
   .close { padding: 3px; opacity: 0; }
   .tab:hover .close, .tab.active .close { opacity: 1; }
